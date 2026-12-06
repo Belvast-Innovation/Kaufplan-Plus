@@ -653,6 +653,142 @@ describe("Netto's validity headers", () => {
   });
 });
 
+describe("Netto's tables", () => {
+  const cellAt = (x: number, y: number, text: string, size = 6.1) => frag(x, y, size, NAME, text);
+
+  it("reads a table with a price in every row", () => {
+    const items = [
+      cellAt(375, 367, "Nr."),
+      cellAt(423, 367, "Artikel"),
+      cellAt(480, 367, "Rabatt"),
+      cellAt(504, 367, "UVP"),
+      cellAt(524, 367, "Preis"),
+      cellAt(379, 357, "1"),
+      cellAt(393, 357, "Buchenscheite 10 kg (0.45 / kg)"),
+      cellAt(485, 357, "11%"),
+      cellAt(504, 357, "4.99"),
+      cellAt(525, 357, "4.44"),
+      cellAt(378, 346, "2"),
+      cellAt(413, 346, "Gasfeuerzeug"),
+      cellAt(484, 346, "39%"),
+      cellAt(505, 346, "3.29"),
+      cellAt(526, 346, "1.99"),
+      // a row of two lines, the price between them
+      cellAt(393, 337.5, "Scheibenklar, 0.75 l"),
+      cellAt(378, 334.5, "3"),
+      cellAt(484, 334.5, "28%"),
+      cellAt(505, 334.5, "2.79"),
+      cellAt(526, 334.5, "1.99"),
+      cellAt(420, 331.4, "(2.66 / l)"),
+    ];
+    const result = parseLeaflet([page(items)], "netto");
+    expect(result.unparsed).toEqual([]);
+    expect(
+      result.offers.map((o) => [o.name, o.unit, o.basePrice, o.price, o.oldPrice, o.priceCheck]),
+    ).toEqual([
+      ["Buchenscheite", "10 kg", "(0.45 / kg)", "4.44", "4.99", "confirmed"],
+      ["Gasfeuerzeug", undefined, undefined, "1.99", "3.29", undefined],
+      ["Scheibenklar", "0.75 l", "(2.66 / l)", "1.99", "2.79", "confirmed"],
+    ]);
+  });
+
+  it("gives the rows of numbered tables the price of their heading", () => {
+    const group = (x: number, y: number, euros: string) => [
+      frag(x, y + 28, 30, NAME, "Alles für"),
+      frag(x, y, 30, NAME, `je ${euros}.`),
+      frag(x + 46, y, 30, NAME, "–"),
+    ];
+    const table = (x: number, y: number, rows: string[]) => [
+      cellAt(x, y, "Nr.", 5.8),
+      cellAt(x + 27, y, "Artikel", 5.8),
+      ...rows.flatMap((text, i) => [
+        cellAt(x + 3, y - 8 - i * 7.3, String(i + 1), 5.8),
+        cellAt(x + 15, y - 8 - i * 7.3, text, 5.8),
+      ]),
+    ];
+    // two tables side by side on one line, their headings above them
+    const items = [
+      ...group(25.5, 459, "9"),
+      ...group(293.4, 459, "12"),
+      ...table(198.7, 306, ["Vorratsdosen, 10er Set", "Napf-Set"]),
+      ...table(449.6, 306, ["Zeitschaltuhr", "Reisebügeleisen"]),
+    ];
+    const result = parseLeaflet([page(items)], "netto");
+    expect(result.offers.map((o) => [o.name, o.price])).toEqual([
+      ["Vorratsdosen, 10er Set", "9.00"],
+      ["Napf-Set", "9.00"],
+      ["Zeitschaltuhr", "12.00"],
+      ["Reisebügeleisen", "12.00"],
+    ]);
+  });
+
+  it("names the sizes of a tile's product after the product", () => {
+    const mat = [
+      frag(293, 78, 9, NAME, "Fußmatte Rips"),
+      frag(293, 68, 7.5, TEXT, "• rutschfest"),
+      frag(293, 58, 7.5, TEXT, "• waschbar"),
+      { ...frag(491.7, 55.4, 37, NAME, "3."), width: 29.6 },
+      frag(514, 66, 21.6, NAME, "99"),
+      cellAt(492, 138, "Artikel"),
+      cellAt(531, 138, "Preis"),
+      cellAt(481, 128.6, "ca. 60 x 90 cm"),
+      cellAt(532.5, 128.6, "3.99"),
+      cellAt(480, 118.5, "ca. 70 x 120 cm"),
+      cellAt(533, 118.5, "7.99"),
+      // a sticker in the table's type, in line with the second row
+      cellAt(430, 118.5, "auch"),
+    ];
+    const result = parseLeaflet([page(mat)], "netto");
+    expect(result.offers.map((o) => [o.name, o.price])).toEqual([
+      ["Fußmatte Rips", "3.99"],
+      ["Fußmatte Rips: ca. 60 x 90 cm", "3.99"],
+      ["Fußmatte Rips: ca. 70 x 120 cm", "7.99"],
+    ]);
+  });
+
+  it("keeps the rows of a table without a tile under their own names", () => {
+    const items = [
+      cellAt(284, 100, "Artikel", 8.8),
+      cellAt(367.5, 100, "Preis", 8.8),
+      cellAt(234, 86, "Holzbrettchen 8er Pack oder", 8.8),
+      cellAt(369, 81.6, "2.99", 8.8),
+      cellAt(246, 77.2, "Spachtel 8er Pack", 8.8),
+      cellAt(238, 63.2, "Untersetzer", 8.8),
+      cellAt(369, 58.8, "3.–", 8.8),
+    ];
+    const result = parseLeaflet([page(items)], "netto");
+    expect(result.offers.map((o) => [o.name, o.price])).toEqual([
+      ["Holzbrettchen 8er Pack oder Spachtel 8er Pack", "2.99"],
+      ["Untersetzer", "3.00"],
+    ]);
+  });
+
+  it("stops at the end of the table", () => {
+    const items = [
+      cellAt(284, 300, "Artikel"),
+      cellAt(367.5, 300, "Preis"),
+      cellAt(250, 290, "Kerzen 4er Set"),
+      cellAt(369, 290, "2.99"),
+      // the same type far below: another part of the page
+      cellAt(250, 200, "Servietten"),
+      cellAt(369, 200, "1.99"),
+    ];
+    const result = parseLeaflet([page(items)], "netto");
+    expect(result.offers.map((o) => o.name)).toEqual(["Kerzen 4er Set"]);
+  });
+
+  it("reports a row without an article", () => {
+    const items = [
+      cellAt(284, 300, "Artikel"),
+      cellAt(367.5, 300, "Preis"),
+      cellAt(369, 290, "2.99"),
+    ];
+    const result = parseLeaflet([page(items)], "netto");
+    expect(result.offers).toEqual([]);
+    expect(result.unparsed).toEqual([{ page: 1, kind: "price", text: "2.99: " }]);
+  });
+});
+
 describe("checkPrice", () => {
   it("multiplies pack size and base price", () => {
     expect(checkPrice("1.49", "je 500-g-Pckg. (1 kg = 2.98)")).toBe(true);
@@ -670,6 +806,15 @@ describe("checkPrice", () => {
 
   it("allows for the rounding of the base price", () => {
     expect(checkPrice("1.99", "je 172-g-Pckg. (1 kg = 11.57)")).toBe(true);
+  });
+
+  it("allows half a cent of rounding for every kilogram or litre", () => {
+    expect(checkPrice("4.44", "10 kg (0.45 / kg)")).toBe(true);
+    expect(checkPrice("4.30", "10 kg (0.45 / kg)")).toBe(false);
+  });
+
+  it("reads amounts with a decimal point", () => {
+    expect(checkPrice("1.99", "0.75 l (2.66 / l)")).toBe(true);
   });
 
   it("has no opinion without both figures for the same measure", () => {

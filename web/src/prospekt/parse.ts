@@ -498,7 +498,7 @@ function tidy(text: string): string | undefined {
 
 // --- price check ---
 
-const AMOUNT = /((?:\d+ x )*)(\d+(?:,\d+)?)[ -]?(kg|g|ml|cl|l|Liter)\b/gi;
+const AMOUNT = /((?:\d+ x )*)(\d+(?:[.,]\d+)?)[ -]?(kg|g|ml|cl|l|Liter)\b/gi;
 const PER = /\(1 (kg|l) = (\d+\.\d\d)\)|\((\d+\.(?:\d\d|-|–)) \/ (kg|l)\)/g;
 const IN_BASE_UNITS: Record<string, [factor: number, of: "kg" | "l"]> = {
   kg: [1, "kg"],
@@ -529,7 +529,9 @@ export function checkPrice(price: string, text: string): boolean | undefined {
       if (base.per !== of || !(amount > 0)) continue;
       comparable = true;
       const expected = amount * base.value;
-      if (Math.abs(expected - Number(price)) <= Math.max(0.02, expected * 0.012)) return true;
+      // The base price is rounded to the cent: half a cent for every kilogram or litre.
+      const slack = Math.max(0.02, expected * 0.012, amount * 0.005 + 0.011);
+      if (Math.abs(expected - Number(price)) <= slack) return true;
     }
   }
   return comparable ? false : undefined;
@@ -565,6 +567,13 @@ function distance(price: Price, block: Block, heroSize = Infinity): number {
   // A hero price stands above the picture and the picture above the text.
   const above = Math.max(price.y - block.top, 0) * HERO_GAP;
   return Math.hypot(dx * SIDEWAYS, below + above);
+}
+
+/** The gap between two boxes; 0 when they touch or overlap. */
+function boxGap(a: Box, b: Box): number {
+  const dx = Math.max(a.x - (b.x + b.width), b.x - (a.x + a.width), 0);
+  const dy = Math.max(a.y - (b.y + b.height), b.y - (a.y + a.height), 0);
+  return Math.hypot(dx, dy);
 }
 
 /** Whether the text of another offer stands between a text block and a price right of it. */
@@ -649,6 +658,137 @@ export function assign(
   return pairs.sort((a, b) => a.p - b.p);
 }
 
+// --- tables ---
+
+const TABLE_TEXT_SIZE = 10; // tables are set smaller than this
+const COLUMN_SLACK = 9; // a cell starts this close to the start of its column's heading
+const TABLE_REACH = 110; // how far left of its heading a centred cell may start
+const TABLE_ROW_GAP = 3.5; // rows follow the header and each other within so many text sizes
+const GROUP_PRICE = /^je (\d{1,3})\.$/; // "je 3." of the heading "Alles für je 3.–"
+const AMOUNT_CELL = /^(\d{1,4}\.\d\d|\d{1,4}\.[–-])$/;
+
+interface TableRow {
+  /** The article, lines joined. */
+  text: string;
+  price: string;
+  old?: string;
+  box: Box;
+  /** Whether the table lists the articles of a tile ("Artikel | Preis") or stands alone. */
+  variant: boolean;
+}
+
+/**
+ * The rows of the tables on a page; their fragments are added to `used`. Three kinds occur:
+ * "Nr. | Artikel | Rabatt | UVP | Preis" with a price in every row, "Nr. | Artikel" under a
+ * heading that names one price for all rows ("Alles für je 3.–"), and "Artikel | Preis" with
+ * the sizes of one tile's product.
+ */
+function tableRows(items: readonly Fragment[], used: Set<Fragment>, labels: RegExp): TableRow[] {
+  const rows: TableRow[] = [];
+  const cell = (item: Fragment, header: Fragment): boolean =>
+    item.font === header.font && Math.abs(item.size - header.size) < 0.4;
+  const inColumn = (item: Fragment, head: Fragment | undefined): boolean =>
+    head !== undefined && Math.abs(item.x - head.x) < COLUMN_SLACK;
+  const euros = (text: string): string => text.replace(/\.[–-]$/, ".00");
+
+  for (const header of items) {
+    if (header.text !== "Artikel" || header.size > TABLE_TEXT_SIZE || used.has(header)) continue;
+    // Tables stand side by side: the headings on this line are split where a new table starts.
+    const line = items
+      .filter((item) => cell(item, header) && Math.abs(item.y - header.y) < 1.5 && !used.has(item))
+      .sort((p1, p2) => p1.x - p2.x);
+    const tables: Fragment[][] = [];
+    for (const item of line) {
+      const current = tables.at(-1);
+      const starts =
+        item.text === "Nr." ||
+        (item.text === "Artikel" && current?.some((h) => h.text === "Artikel") === true);
+      if (!current || starts) tables.push([item]);
+      else current.push(item);
+    }
+    const at = tables.findIndex((table) => table.includes(header));
+    const heads = tables[at] ?? [];
+    const head = (text: string): Fragment | undefined => heads.find((h) => h.text === text);
+    const [number, priceHead, oldHead, discount] = [
+      head("Nr."),
+      head("Preis"),
+      head("UVP"),
+      head("Rabatt"),
+    ];
+    if (!number && !priceHead) continue;
+    // A numbered table starts at its numbers; the cells of a plain one are centred.
+    const first = heads[0]?.x ?? header.x;
+    const left = first - (number ? COLUMN_SLACK : TABLE_REACH);
+    const next = tables[at + 1]?.[0]?.x;
+    const right = next === undefined ? header.x + TABLE_REACH * 2 : next - COLUMN_SLACK;
+    const below = items
+      .filter(
+        (item) =>
+          cell(item, header) &&
+          item.y < header.y - 1 &&
+          item.x > left &&
+          item.x < right &&
+          !used.has(item) &&
+          !labels.test(item.text),
+      )
+      .sort((a, b) => b.y - a.y);
+    // One anchor a row: its price, or its number where the heading names the price.
+    const isAnchor = (item: Fragment): boolean =>
+      priceHead
+        ? AMOUNT_CELL.test(item.text) && inColumn(item, priceHead)
+        : /^\d{1,2}$/.test(item.text) && inColumn(item, number);
+    const anchors: Fragment[] = [];
+    for (const item of below.filter(isAnchor)) {
+      const last = anchors.at(-1)?.y ?? header.y;
+      if (last - item.y > header.size * TABLE_ROW_GAP) break;
+      anchors.push(item);
+    }
+    const group = priceHead
+      ? undefined
+      : items
+          .filter((item) => GROUP_PRICE.test(item.text) && item.y > header.y && item.x < header.x)
+          .sort((a, b) => a.y - b.y || b.x - a.x)[0];
+    const groupPrice = GROUP_PRICE.exec(group?.text ?? "")?.[1];
+    if (anchors.length === 0 || (!priceHead && !groupPrice)) continue;
+    for (const h of heads) used.add(h);
+
+    const end = (anchors.at(-1)?.y ?? header.y) - header.size;
+    for (const anchor of anchors) {
+      const cells = below.filter(
+        (item) => Math.abs(item.y - anchor.y) <= header.size * 0.8 && item.y > end - 1,
+      );
+      for (const item of cells) used.add(item);
+      const old = cells.find((item) => AMOUNT_CELL.test(item.text) && inColumn(item, oldHead));
+      const words = cells
+        .filter(
+          (item) =>
+            item !== anchor &&
+            item !== old &&
+            !(number && /^\d{1,2}$/.test(item.text) && inColumn(item, number)) &&
+            !(discount && /^\d{1,2} ?%$/.test(item.text)) &&
+            !AMOUNT_CELL.test(item.text),
+        )
+        .sort((a, b) => b.y - a.y || a.x - b.x);
+      const x = Math.min(...cells.map((item) => item.x));
+      const y = Math.min(...cells.map((item) => item.y));
+      const row: TableRow = {
+        text: joinLines(words.map((item) => item.text)),
+        price: priceHead ? euros(anchor.text) : `${groupPrice ?? ""}.00`,
+        variant: !number,
+        box: {
+          x,
+          y,
+          width: Math.max(...cells.map((item) => item.x + item.width)) - x,
+          height: Math.max(...cells.map((item) => item.y + item.size)) - y,
+        },
+      };
+      if (old) row.old = euros(old.text);
+      rows.push(row);
+    }
+  }
+  return rows;
+}
+
 function pageOffers(
   page: LeafletPage,
   retailer: Retailer,
@@ -656,6 +796,7 @@ function pageOffers(
 ): { offers: LeafletOffer[]; unparsed: Unparsed[] } {
   const profile = PROFILES[retailer];
   const used = new Set<Fragment>();
+  const rows = tableRows(page.items, used, profile.labels);
   const { regular: prices, orphans } = takeSecondPrices(
     findPrices(page.items, used, profile.priceFont),
     page.items,
@@ -683,6 +824,17 @@ function pageOffers(
       block.lines.length > 1 &&
       block.lines.some((line) => profile.isName(line) || BASE_PRICE.test(line.text)),
   );
+
+  const stamp = (offer: LeafletOffer): LeafletOffer => {
+    if (section) offer.section = section;
+    if (validity === "permanent") {
+      offer.permanent = true;
+    } else if (validity) {
+      offer.validFrom = validity.from;
+      if (validity.to) offer.validTo = validity.to;
+    }
+    return offer;
+  };
 
   const pairs = assign(
     prices.map((price) =>
@@ -759,14 +911,44 @@ function pageOffers(
     if (price.app && Number(price.app) < value) offer.appPrice = price.app;
     if (price.payback && Number(price.payback) < value) offer.paybackPrice = price.payback;
     if (check !== undefined) offer.priceCheck = check ? "confirmed" : "contradicted";
-    if (section) offer.section = section;
-    if (validity === "permanent") {
-      offer.permanent = true;
-    } else if (validity) {
-      offer.validFrom = validity.from;
-      if (validity.to) offer.validTo = validity.to;
+    offers.push(stamp(offer));
+  }
+
+  const tiles = [...offers];
+  for (const row of rows) {
+    // The article cell holds name, pack size and base price in one: "Briketts 10 kg (0.45 / kg)".
+    const basePrice = BASE_PRICE.exec(row.text)?.[0];
+    const text = basePrice ? row.text.replace(basePrice, " ") : row.text;
+    const size = profile.unit.exec(text);
+    const name = tidy(size ? text.slice(0, size.index) : text);
+    const value = Number(row.price);
+    if (!name || !(value > 0)) {
+      unparsed.push({ page: page.page, kind: "price", text: `${row.price}: ${row.text}` });
+      continue;
     }
-    offers.push(offer);
+    // The sizes of a tile's product are named after the product of the nearest tile.
+    const parent = row.variant
+      ? tiles
+          .map((o) => ({ o, gap: boxGap(o.box, row.box) }))
+          .filter(({ gap }) => gap < MAX_DISTANCE * 2)
+          .sort((a, b) => a.gap - b.gap)[0]?.o
+      : undefined;
+    const offer: LeafletOffer = {
+      retailer,
+      page: page.page,
+      name: parent ? `${parent.name}: ${name}` : name,
+      price: row.price,
+      box: row.box,
+    };
+    const unit = tidy(size?.[0] ?? "");
+    const description = tidy(size ? text.slice(size.index + size[0].length) : "");
+    if (description) offer.description = description;
+    if (unit) offer.unit = unit;
+    if (basePrice) offer.basePrice = basePrice;
+    if (row.old && Number(row.old) > value) offer.oldPrice = row.old;
+    const check = checkPrice(row.price, row.text);
+    if (check !== undefined) offer.priceCheck = check ? "confirmed" : "contradicted";
+    offers.push(stamp(offer));
   }
   prices.forEach((price, p) => {
     if (pricesDone.has(p)) return;
