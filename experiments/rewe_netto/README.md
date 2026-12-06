@@ -1,5 +1,10 @@
 # REWE / Netto feasibility experiment
 
+> **Archived, for reference only.** The experiment is finished and this branch is not meant to be
+> merged. Result: both sites turn scripted requests away (403 on the first page after robots.txt,
+> also on the one retry), so fetching their offers from a server is not possible without
+> circumventing the block, which this project does not do. Nothing here runs on a schedule.
+
 Answers one question: can the offers of REWE and Netto Marken-Discount be read and structured with
 the project's current stack (requests, BeautifulSoup, lxml, pypdf)? It is an experiment, not a
 feature: nothing here is part of the scraper, the site or any workflow.
