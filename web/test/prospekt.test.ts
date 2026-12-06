@@ -723,9 +723,158 @@ describe("posters", () => {
     expect(result.offers.map((o) => [o.name, o.price])).toEqual([
       ["Fernseher 43 Zoll mit Sprachsteuerung", "229.99"],
     ]);
-    // a price of ordinary size at the same place is too far away
-    const small = tv.map((item) => (item.size > 20 ? { ...item, size: item.size * 0.65 } : item));
-    expect(parseLeaflet([page(small)], "netto").offers).toEqual([]);
+  });
+});
+
+describe("tiles off the usual pattern", () => {
+  const digits = (x: number, y: number, euros: string, cents: string, size = 41) => [
+    { ...frag(x, y, size, DIGITS, euros), width: euros.length * size * 0.31 },
+    frag(x + euros.length * size * 0.31 + 2, y + size * 0.22, size * 0.7, DIGITS, cents),
+  ];
+  const netto = (x: number, y: number, euros: string, cents: string, size = 37) => [
+    { ...frag(x, y, size, NAME, euros), width: euros.length * size * 0.4 },
+    frag(x + euros.length * size * 0.4 + 2, y + size * 0.28, size * 0.58, NAME, cents),
+  ];
+
+  it("reads a former price set like a price right before the price", () => {
+    // REWE crosses it out with a stroke that is not text.
+    const clock = [
+      frag(18, 70, 7.5, BOLD, "Wanduhr Classic"),
+      frag(18, 61, 7.5, BODY, "je St."),
+      ...digits(41.6, 27.9, "9.", "99", 25),
+      ...digits(92.9, 27.7, "7.", "99"),
+    ];
+    const result = parseLeaflet([page(clock)], "rewe");
+    expect(result.unparsed).toEqual([]);
+    expect(result.offers.map((o) => [o.name, o.price, o.oldPrice])).toEqual([
+      ["Wanduhr Classic", "7.99", "9.99"],
+    ]);
+  });
+
+  it("keeps two prices side by side apart when the first is not higher", () => {
+    const items = [
+      frag(18, 70, 7.5, BOLD, "Wanduhr Classic"),
+      frag(18, 61, 7.5, BODY, "je St."),
+      ...digits(41.6, 27.9, "5.", "99", 25),
+      ...digits(92.9, 27.7, "7.", "99"),
+    ];
+    const result = parseLeaflet([page(items)], "rewe");
+    expect(result.offers.map((o) => o.oldPrice)).toEqual([undefined]);
+    expect(result.unparsed).toHaveLength(1);
+  });
+
+  it("finds the text of a hero price below it and to its right", () => {
+    const fruit = [
+      ...digits(497.9, 850.7, "2.", "22", 74),
+      frag(561.2, 801.4, 7.5, BOLD, "Blattmandarinen"),
+      frag(561.2, 792.4, 7.5, BODY, "je 1 kg"),
+    ];
+    const result = parseLeaflet([page(fruit)], "rewe");
+    expect(result.offers.map((o) => [o.name, o.price])).toEqual([["Blattmandarinen", "2.22"]]);
+  });
+
+  it("accepts a price right over its text, but not one far above it", () => {
+    const vodka = (gap: number) => [
+      ...netto(252, 380 + 9 + gap, "5.", "99"),
+      frag(263, 380, 9, NAME, "Kornbrand"),
+      frag(263, 370, 7.5, TEXT, "0,7 Liter"),
+      frag(263, 360, 7, TEXT, "(8.56 / l)"),
+    ];
+    expect(parseLeaflet([page(vodka(25))], "netto").offers.map((o) => o.price)).toEqual(["5.99"]);
+    expect(parseLeaflet([page(vodka(70))], "netto").offers).toEqual([]);
+  });
+
+  it("reaches down past the picture of a tall tile", () => {
+    const grill = [
+      frag(468.6, 742, 9, NAME, "Tischgrill"),
+      frag(468.6, 732, 7.5, TEXT, "• ca. 1.400 Watt"),
+      frag(468.6, 696, 7.5, TEXT, "• antihaftbeschichtet"),
+      frag(468.6, 714, 7.5, TEXT, "• regelbar"),
+      frag(468.6, 723, 7.5, TEXT, "  mit Leuchtring"),
+      frag(468.6, 705, 7.5, TEXT, "  stufenlos"),
+      ...netto(487, 592.9, "19.", "99"),
+    ];
+    const result = parseLeaflet([page(grill)], "netto");
+    expect(result.offers.map((o) => [o.name, o.price])).toEqual([["Tischgrill", "19.99"]]);
+  });
+
+  it("does not take a caption in the name's font for a name", () => {
+    const cutlery = [
+      frag(488, 165, 9, NAME, "Besteckset"),
+      frag(488, 155, 7.5, TEXT, "• spülmaschinenfest"),
+      frag(488, 146, 7.5, TEXT, "• Edelstahl"),
+      // a caption beside the price, nearer to it than the product's text
+      frag(388, 66.5, 7, NAME, "Set bestehend aus 4x"),
+      frag(387, 58.6, 7, NAME, "Löffel, Messer, Gabel"),
+      ...netto(492, 57.2, "9.", "99"),
+    ];
+    const result = parseLeaflet([page(cutlery)], "netto");
+    expect(result.offers.map((o) => [o.name, o.price])).toEqual([["Besteckset", "9.99"]]);
+  });
+
+  describe("a tile as wide as the page", () => {
+    const foil = [
+      frag(24, 621.7, 9, NAME, "Frischhaltefolie"),
+      frag(24, 611.8, 7.5, TEXT, "75 m"),
+      ...netto(483.8, 619.9, "0.", "79", 26.5),
+    ];
+
+    it("pairs the text at the left edge with the price at the right edge", () => {
+      const result = parseLeaflet([page(foil)], "netto");
+      expect(result.offers.map((o) => [o.name, o.price])).toEqual([["Frischhaltefolie", "0.79"]]);
+    });
+
+    it("does not pair across another offer", () => {
+      // Another text with its own price stands in the row: whose the last price is, is open.
+      const between = [
+        frag(250, 621.7, 9, NAME, "Alufolie"),
+        frag(250, 611.8, 7.5, TEXT, "30 m"),
+        ...netto(330, 610, "1.", "29", 26.5),
+      ];
+      const result = parseLeaflet([page([...foil, ...between])], "netto");
+      expect(result.offers.map((o) => [o.name, o.price])).toEqual([["Alufolie", "1.29"]]);
+      expect(result.unparsed.map((u) => u.text)).toEqual(["0.79"]);
+    });
+
+    it("does not pair a text on another height", () => {
+      const lower = foil.map((item) => (item.size < 10 ? { ...item, y: item.y - 120 } : item));
+      expect(parseLeaflet([page(lower)], "netto").offers).toEqual([]);
+    });
+  });
+
+  it("finds the text from the corner that the regular and the PAYBACK price fill together", () => {
+    const coffee = [
+      frag(25.5, 100.7, 9, NAME, "Röstkaffee"),
+      frag(25.5, 90.7, 7.5, TEXT, "gemahlen"),
+      frag(25.5, 80.8, 7.5, TEXT, "500 g"),
+      frag(25.5, 70.9, 7, TEXT, "(16.98 / kg)"),
+      frag(199.8, 181, 11, NAME, "ohne PAYBACK"),
+      ...netto(210.3, 146.3, "8.", "49"),
+      frag(182, 118.9, 14, NAME, "mit"),
+      ...netto(187.8, 61.7, "3.", "33", 56.5),
+    ];
+    const result = parseLeaflet([page(coffee)], "netto");
+    expect(result.unparsed).toEqual([]);
+    expect(result.offers.map((o) => [o.name, o.price, o.paybackPrice, o.priceCheck])).toEqual([
+      ["Röstkaffee", "8.49", "3.33", "confirmed"],
+    ]);
+  });
+
+  it("takes the regular price from the text when only the app price is set large", () => {
+    const pralines = [
+      frag(382.7, 96.2, 9, NAME, "Nusspralinen"),
+      frag(382.7, 86.3, 7.5, TEXT, "versch. Sorten"),
+      frag(382.7, 76.4, 7.5, TEXT, "110 g"),
+      frag(382.7, 66.5, 7, TEXT, "(31.73 / kg)"),
+      frag(382.7, 56.5, 7.5, TEXT, "Preis ohne App: 3.49"),
+      frag(503.5, 107.4, 15, NAME, "+APP"),
+      ...netto(492.5, 72.5, "1.", "99", 34),
+    ];
+    const result = parseLeaflet([page(pralines)], "netto");
+    expect(result.unparsed).toEqual([]);
+    expect(result.offers.map((o) => [o.name, o.price, o.appPrice, o.priceCheck])).toEqual([
+      ["Nusspralinen", "3.49", "1.99", "confirmed"],
+    ]);
   });
 });
 

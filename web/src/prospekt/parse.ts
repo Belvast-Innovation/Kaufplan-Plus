@@ -148,7 +148,8 @@ const PROFILES: Record<Retailer, Profile> = {
   netto: {
     fonts: /FrankfurterEF/,
     words: /\bnetto-online\.de\b|Netto Marken-Discount/i,
-    isName: (line) => line.font.includes("Frankfurter"),
+    // Captions and notes are set in the name's font, but smaller.
+    isName: (line) => line.font.includes("Frankfurter") && line.size >= 8.5,
     labels:
       /^(?:SPAREN|Dauertiefpreis|(?:auch|nur) online|auch|nur|online|ab|je|Aktion|PROTEIN|unverpackt|pro (?:100 ?g|kg)|bis zu|mit|ohne PAYBACK|max\. Abgabemenge.*|UVP)$/i,
     unit: new RegExp(`(?:^| )(${QUANTITY}[^()]*)`),
@@ -348,6 +349,7 @@ function findOldPrices(prices: Price[], items: readonly Fragment[], used: Set<Fr
 const APP_LABEL = /^\+ ?APP$/i;
 const WITH_PAYBACK = /^mit(?: PAYBACK)?$/;
 const WITHOUT_PAYBACK = /^ohne PAYBACK$/;
+const WITHOUT_APP = /^Preis ohne App:? ?(\d{1,3}\.\d\d)$/;
 
 /** Whether a sticker with this text stands right above the price. */
 function hasSticker(price: Price, items: readonly Fragment[], text: RegExp): boolean {
@@ -403,10 +405,45 @@ function takeSecondPrices(
           Math.hypot(a.x - payback.x, a.y - payback.y) -
           Math.hypot(b.x - payback.x, b.y - payback.y),
       )[0];
-    if (owner && !payback.choices) owner.payback = payback.text;
-    else orphans.push(payback);
+    if (owner && !payback.choices) {
+      owner.payback = payback.text;
+      // The two prices fill the tile's price corner together, the regular one often on top:
+      // the offer's text is found from the corner, not from the smaller price alone.
+      owner.right = Math.max(owner.right, payback.right);
+      owner.x = Math.min(owner.x, payback.x);
+      owner.y = Math.min(owner.y, payback.y);
+      owner.size = Math.max(owner.size, payback.size);
+    } else {
+      orphans.push(payback);
+    }
   }
   return { regular, orphans };
+}
+
+/**
+ * A former price set like a price: smaller, right before the price on the same baseline and
+ * higher than it (REWE crosses it out with a stroke that is not text). It becomes the former
+ * price of the price after it.
+ */
+function takeFormerPrices(prices: Price[]): Price[] {
+  const former = new Set<Price>();
+  for (const price of prices) {
+    const before = prices.find(
+      (other) =>
+        other !== price &&
+        !other.choices &&
+        other.size <= price.size * 0.75 &&
+        other.x < price.x &&
+        price.x - other.right > -2 &&
+        price.x - other.right <= price.size * 1.2 &&
+        Math.abs(other.y - price.y) < price.size * 0.3 &&
+        Number(other.text) > Number(price.text),
+    );
+    if (!before || price.old !== undefined) continue;
+    price.old = before.text;
+    former.add(before);
+  }
+  return prices.filter((price) => !former.has(price));
 }
 
 // --- text ---
@@ -554,6 +591,9 @@ const MAX_NAME = 90; // longer bold text is a notice, not a product
 const COLUMN_WIDTH = 100; // a price belongs to the text left of it, however short its lines are
 const OVERHANG = 15; // a price below its text may start a little left of it
 const HERO_GAP = 0.5;
+const HERO_REACH = 20;
+const ABOVE_PENALTY = 2.5;
+const BELOW = 0.6;
 const UNDERHANG = 45;
 const SIDEWAYS = 0.35; // tiles are wide: a gap to the right counts less than one downwards
 
@@ -564,17 +604,24 @@ const SIDEWAYS = 0.35; // tiles are wide: a gap to the right counts less than on
  */
 function distance(price: Price, block: Block, heroSize = Infinity): number {
   const hero = price.size >= heroSize;
-  if (price.y > block.top && !hero) return Infinity;
   // Prices are set flush right, so a price of many digits reaches left of the text above it:
   // its middle tells better than its left edge whether it stands under the text or left of it.
   // Only a price that is clearly below the text may stand further left: a second price takes
   // the place on the right.
   const under = price.y + price.size < block.bottom;
-  if ((price.x + price.right) / 2 < block.x - (under ? UNDERHANG : 0)) return Infinity;
+  if (hero && price.y > block.top) {
+    // The text under a hero price may start anywhere below it, but not right of it.
+    if (block.x > price.right + HERO_REACH) return Infinity;
+  } else if ((price.x + price.right) / 2 < block.x - (under ? UNDERHANG : 0)) {
+    return Infinity;
+  }
   const dx = Math.max(price.x - Math.max(block.right, block.x + COLUMN_WIDTH), 0);
-  const below = Math.max(block.bottom - (price.y + price.size * 0.7), 0);
-  // A hero price stands above the picture and the picture above the text.
-  const above = Math.max(price.y - block.top, 0) * HERO_GAP;
+  // The picture of a tall tile stands between the text and the price below it.
+  const below = Math.max(block.bottom - (price.y + price.size * 0.7), 0) * BELOW;
+  // A hero price stands above the picture and the picture above the text. Any other price
+  // above a text is most likely the price of the offer above: only right over the text may it
+  // be the text's own.
+  const above = Math.max(price.y - block.top, 0) * (hero ? HERO_GAP : ABOVE_PENALTY);
   return Math.hypot(dx * SIDEWAYS, below + above);
 }
 
@@ -806,10 +853,29 @@ function pageOffers(
   const profile = PROFILES[retailer];
   const used = new Set<Fragment>();
   const rows = tableRows(page.items, used, profile.labels);
-  const { regular: prices, orphans } = takeSecondPrices(
-    findPrices(page.items, used, profile.priceFont),
-    page.items,
-  );
+  const second = takeSecondPrices(findPrices(page.items, used, profile.priceFont), page.items);
+  const orphans = second.orphans;
+  const prices = takeFormerPrices(second.regular);
+  // A tile may print only the second price large and the regular one in the text ("Preis ohne
+  // App: 3.49"): the second price then stands in for the price, with the regular one as text.
+  const stillOrphans: Price[] = [];
+  for (const orphan of orphans) {
+    const note = page.items
+      .map((item) => ({ item, m: WITHOUT_APP.exec(item.text) }))
+      .filter(
+        ({ item, m }) =>
+          m !== null &&
+          item.x < orphan.x &&
+          Math.hypot(item.x + item.width - orphan.x, item.y - orphan.y) < orphan.size * 4,
+      )
+      .sort((a, b) => b.item.x - a.item.x)[0];
+    const regular = note?.m?.[1];
+    if (regular && Number(regular) > Number(orphan.text) && !orphan.choices) {
+      prices.push({ ...orphan, text: regular, app: orphan.text });
+    } else {
+      stillOrphans.push(orphan);
+    }
+  }
   findOldPrices(prices, page.items, used);
 
   let section: string | undefined;
@@ -895,6 +961,35 @@ function pageOffers(
     blocks.push(poster);
     pairs.push({ p, b: blocks.length - 1 });
   });
+
+  // Rows: a tile as wide as the page has its text at the left edge and its price at the right
+  // edge. What the passes above left over is paired where a price and one text stand on the
+  // same height with nothing between them.
+  const pricesLeft = (): number[] =>
+    prices.map((_, p) => p).filter((p) => !pairs.some((q) => q.p === p));
+  const blocksLeft = (): number[] =>
+    blocks.map((_, b) => b).filter((b) => !pairs.some((q) => q.b === b));
+  for (const p of pricesLeft()) {
+    const price = prices[p];
+    if (!price) continue;
+    const level = (block: Block): boolean =>
+      block.bottom <= price.y + price.size && block.top >= price.y;
+    const row = blocksLeft().filter((b) => {
+      const block = blocks[b];
+      return (
+        block !== undefined &&
+        level(block) &&
+        block.right < price.x &&
+        !blocks.some((o) => o !== block && level(o) && o.x > block.x + OVERHANG && o.x < price.x) &&
+        !prices.some(
+          (o) =>
+            o !== price && o.x > block.x && o.x < price.x && Math.abs(o.y - price.y) < price.size,
+        )
+      );
+    });
+    const [only, ...more] = row;
+    if (only !== undefined && more.length === 0) pairs.push({ p, b: only });
+  }
   const offers: LeafletOffer[] = [];
   const unparsed: Unparsed[] = [];
   const pricesDone = new Set<number>();
@@ -1006,7 +1101,7 @@ function pageOffers(
     const shown = (price.choices ?? [price.text]).join(" / ");
     unparsed.push({ page: page.page, kind: "price", text: shown });
   });
-  for (const orphan of orphans) {
+  for (const orphan of stillOrphans) {
     unparsed.push({ page: page.page, kind: "price", text: `${orphan.text} (App/PAYBACK)` });
   }
   blocks.forEach((block, b) => {
