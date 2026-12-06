@@ -48,3 +48,6 @@ CLAUDE.md
 CLAUDE.local.md
 .claude/
 .mcp.json
+
+# Experiments: fetched pages, logs and results stay local
+experiments/*/data/

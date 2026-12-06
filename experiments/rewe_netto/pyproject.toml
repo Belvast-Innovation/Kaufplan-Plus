@@ -1,0 +1,24 @@
+# Tool configuration only; the experiment is checked with the scraper's dev environment:
+# `uv run --project ../../scraper <tool>` from this directory.
+
+[tool.ruff]
+extend = "../../scraper/pyproject.toml"
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["client", "config", "conftest", "fetch_pages"]
+
+[tool.mypy]
+strict = true
+python_version = "3.12"
+files = ["client.py", "config.py", "fetch_pages.py", "tests"]
+mypy_path = ".:../../scraper/src"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = ["-ra", "--strict-markers", "--strict-config"]
+xfail_strict = true
+filterwarnings = ["error"]
