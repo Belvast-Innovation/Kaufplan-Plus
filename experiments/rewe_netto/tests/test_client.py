@@ -98,6 +98,16 @@ def test_requests_carry_the_browser_headers_and_keep_their_distance(tmp_path: Pa
     assert w.sleeps == [config.MIN_DELAY_S]
 
 
+def test_a_new_run_waits_for_the_request_of_the_run_before(tmp_path: Path) -> None:
+    w = world(**{"/angebote/": [PAGE]})
+    w.client(tmp_path, "netto").load_robots("www.netto-online.de", ROBOTS)
+    w.client(tmp_path).robots()
+    later = w.client(tmp_path)  # the test's wall clock stands still: no time has passed
+    later.load_robots("www.rewe.de", ROBOTS)
+    later.get(f"{BASE}/angebote/")
+    assert w.sleeps == [config.MIN_DELAY_S]
+
+
 def test_every_request_is_logged(tmp_path: Path) -> None:
     w = world(**{"/angebote/": [PAGE]})
     client = w.client(tmp_path)
@@ -132,6 +142,7 @@ def test_two_blocks_close_the_source_for_later_runs(tmp_path: Path) -> None:
     with pytest.raises(Blocked):
         client.get(f"{BASE}/angebote/")
     assert len(w.requests) == 3
+    assert client.sent == 3  # the marker row is not a request
     assert len(list((tmp_path / "blocked").iterdir())) == 2
     later = w.client(tmp_path)
     later.load_robots("www.rewe.de", ROBOTS)

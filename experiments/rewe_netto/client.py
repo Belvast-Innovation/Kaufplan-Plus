@@ -18,6 +18,7 @@ import config
 
 LOG_NAME = "request_log.csv"
 LOG_FIELDS = ("timestamp", "source", "url", "user_agent", "status", "bytes", "seconds", "note")
+CLOSED = "blocked twice: source closed"  # a marker row, not a request
 BLOCK_STATUS = frozenset({403, 429})
 # Text of the challenge pages of the bot managers seen on these sites.
 CHALLENGE_MARKERS = ("challenge-platform", "cf-chl", "Just a moment...", "Access Denied")
@@ -102,19 +103,22 @@ class PoliteClient:
     def log_path(self) -> Path:
         return self.data_dir / LOG_NAME
 
-    def _rows(self) -> list[dict[str, str]]:
+    def _all_rows(self) -> list[dict[str, str]]:
         if not self.log_path.exists():
             return []
         with self.log_path.open(newline="", encoding="utf-8") as f:
-            return [row for row in csv.DictReader(f) if row["source"] == self.source]
+            return list(csv.DictReader(f))
+
+    def _rows(self) -> list[dict[str, str]]:
+        return [row for row in self._all_rows() if row["source"] == self.source]
 
     @property
     def sent(self) -> int:
-        return len(self._rows())
+        return sum(1 for row in self._rows() if row["note"] != CLOSED)
 
     @property
     def closed(self) -> bool:
-        return any(row["note"] == "blocked twice: source closed" for row in self._rows())
+        return any(row["note"] == CLOSED for row in self._rows())
 
     def _log(self, url: str, resp: Response, seconds: float, note: str) -> None:
         self.data_dir.mkdir(parents=True, exist_ok=True)
@@ -151,10 +155,9 @@ class PoliteClient:
             raise Stop(f"{self.source}: closed after a block")
         if self.sent >= config.MAX_REQUESTS:
             raise Stop(f"{self.source}: {config.MAX_REQUESTS} requests used up")
-        if self._last is not None:
-            wait = config.MIN_DELAY_S - (self._clock() - self._last)
-            if wait > 0:
-                self._sleep(wait)
+        wait = config.MIN_DELAY_S - self._since_last()
+        if wait > 0:
+            self._sleep(wait)
         headers = {"User-Agent": config.USER_AGENT, **config.HEADERS}
         if referer:
             headers["Referer"] = referer
@@ -166,6 +169,15 @@ class PoliteClient:
         self._log(url, resp, self._last - start, note)
         return resp
 
+    def _since_last(self) -> float:
+        """Seconds since the last request of the experiment, in this run or an earlier one."""
+        if self._last is not None:
+            return self._clock() - self._last
+        stamps = [row["timestamp"] for row in self._all_rows()]
+        if not stamps:
+            return config.MIN_DELAY_S
+        return (self._now() - dt.datetime.fromisoformat(max(stamps))).total_seconds()
+
     def _fetch(self, url: str, referer: str | None) -> Response:
         resp = self._send(url, referer, "")
         if not is_challenge(resp):
@@ -176,7 +188,7 @@ class PoliteClient:
         if not is_challenge(resp):
             return resp
         self._keep_headers(url, resp)
-        self._log(url, resp, 0.0, "blocked twice: source closed")
+        self._log(url, resp, 0.0, CLOSED)
         raise Blocked(f"{url}: status {resp.status} twice")
 
     def robots(self, host: str | None = None) -> str:
