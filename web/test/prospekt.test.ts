@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  assign,
+  checkPrice,
   detectRetailer,
   parseLeaflet,
   type Fragment,
@@ -146,6 +148,24 @@ describe("a leaflet in REWE's layout", () => {
   it("reads the former price above the price", () => {
     const items = [...noodles, frag(103, 760, 16, BOLD, "2.29")];
     expect(parseLeaflet([page(items)], "rewe").offers[0]?.oldPrice).toBe("2.29");
+  });
+
+  it("does not take a large former price for the price", () => {
+    // 23 pt above a price of 57 pt, as on the tiles with a crossed-out price
+    const pasta = [
+      frag(243, 719, 7.5, BOLD, "Pastaio"),
+      frag(243, 710, 7.5, BOLD, "Penne"),
+      frag(243, 701, 7.5, BODY, "je 500-g-Pckg."),
+      frag(243, 692, 7.5, BODY, "(1 kg = 2.22)"),
+      frag(232, 646.6, 23, BOLD, "2.69"),
+      frag(232.6, 595.5, 57, DIGITS, "1."),
+      frag(254.3, 608, 39.9, DIGITS, "11"),
+    ];
+    const result = parseLeaflet([page(pasta)], "rewe");
+    expect(result.unparsed).toEqual([]);
+    expect(result.offers.map((o) => [o.name, o.price, o.oldPrice])).toEqual([
+      ["Pastaio Penne", "1.11", "2.69"],
+    ]);
   });
 
   it("never takes a lower number for the former price", () => {
@@ -319,6 +339,130 @@ describe("a leaflet in Netto's layout", () => {
   });
 });
 
+describe("prices that need a second look", () => {
+  const text = [
+    frag(18, 760, 7.5, BOLD, "Nudelhof"),
+    frag(18, 751, 7.5, BOLD, "Bandnudeln"),
+    frag(18, 742, 7.5, BODY, "je 500-g-Pckg."),
+    frag(18, 733, 7.5, BODY, "(1 kg = 2.98)"),
+  ];
+  const digits = (x: number, y: number, euros: string, cents: string) => [
+    frag(x, y, 41, DIGITS, euros),
+    frag(x + 17, y + 9, 28.7, DIGITS, cents),
+  ];
+
+  it("marks a price that pack size and base price confirm", () => {
+    const [offer] = parseLeaflet([page([...text, ...digits(98, 736, "1.", "49")])], "rewe").offers;
+    expect(offer?.priceCheck).toBe("confirmed");
+  });
+
+  it("marks a price that pack size and base price contradict, and keeps it", () => {
+    const [offer] = parseLeaflet([page([...text, ...digits(98, 736, "2.", "49")])], "rewe").offers;
+    expect(offer).toMatchObject({ price: "2.49", priceCheck: "contradicted" });
+  });
+
+  it("leaves the mark off when the leaflet prints no base price", () => {
+    const items = [...text.slice(0, 3), ...digits(98, 745, "1.", "49")];
+    const [offer] = parseLeaflet([page(items)], "rewe").offers;
+    expect(offer?.price).toBe("1.49");
+    expect(offer).not.toHaveProperty("priceCheck");
+  });
+
+  it("does not give a price to the text below it", () => {
+    const result = parseLeaflet([page([...text, ...digits(18, 800, "1.", "49")])], "rewe");
+    expect(result.offers).toEqual([]);
+    expect(result.unparsed.map((u) => u.kind)).toEqual(["price", "text"]);
+  });
+
+  it("gives a very large price to the text below it", () => {
+    const fillet = [
+      frag(494.6, 851, 74, DIGITS, "8."),
+      frag(529.9, 864, 51.8, DIGITS, "90"),
+      frag(439.4, 800, 7.5, BOLD, "Hofmetzger Filet"),
+      frag(439.4, 791, 7.5, BODY, "SB-verpackt,"),
+      frag(439.4, 782, 7.5, BODY, "je 1 kg"),
+    ];
+    const result = parseLeaflet([page(fillet)], "rewe");
+    expect(result.offers.map((o) => [o.name, o.price])).toEqual([["Hofmetzger Filet", "8.90"]]);
+  });
+
+  it("picks of two prices on one spot the one the base price confirms", () => {
+    const items = [...text, ...digits(98, 736, "0.", "41"), ...digits(98.4, 736, "1.", "49")];
+    const result = parseLeaflet([page(items)], "rewe");
+    expect(result.unparsed).toEqual([]);
+    expect(result.offers.map((o) => [o.price, o.priceCheck])).toEqual([["1.49", "confirmed"]]);
+  });
+
+  it("does not choose between two prices on one spot without a base price", () => {
+    const items = [
+      ...text.slice(0, 3),
+      ...digits(98, 745, "0.", "41"),
+      ...digits(98.4, 745, "1.", "49"),
+    ];
+    const result = parseLeaflet([page(items)], "rewe");
+    expect(result.offers).toEqual([]);
+    expect(result.unparsed).toHaveLength(1);
+    expect(result.unparsed[0]?.text).toMatch(/^0\.41 \/ 0\.49 \/ 1\.41 \/ 1\.49: Nudelhof/);
+  });
+
+  it("reads the price under an app sticker as the app price of the offer left of it", () => {
+    const butter = [
+      frag(215, 463, 9, NAME, "Weidebutter"),
+      frag(215, 453, 9, NAME, "mild gesäuert"),
+      frag(215, 443, 7.5, TEXT, "gekühlt"),
+      frag(215, 433, 7.5, TEXT, "250 g"),
+      frag(215, 423, 7, TEXT, "(4.44 / kg)"),
+      frag(215, 414, 7, TEXT, "(App: 3.52 / kg)"),
+      frag(227, 369, 23.5, NAME, "1."),
+      frag(236, 376, 13.7, NAME, "11"),
+      frag(284, 413, 12, NAME, "+APP"),
+      frag(271, 384, 26, NAME, "0."),
+      frag(292, 393, 15.2, NAME, "88"),
+    ];
+    const result = parseLeaflet([page(butter)], "netto");
+    expect(result.unparsed).toEqual([]);
+    expect(result.offers).toHaveLength(1);
+    expect(result.offers[0]).toMatchObject({
+      name: "Weidebutter mild gesäuert",
+      price: "1.11",
+      appPrice: "0.88",
+      priceCheck: "confirmed",
+    });
+  });
+});
+
+describe("checkPrice", () => {
+  it("multiplies pack size and base price", () => {
+    expect(checkPrice("1.49", "je 500-g-Pckg. (1 kg = 2.98)")).toBe(true);
+    expect(checkPrice("2.49", "500 g (4.98 / kg)")).toBe(true);
+    expect(checkPrice("14.99", "je 20 x 0,5-l-Fl.-Kasten (1 l = 1.50)")).toBe(true);
+    expect(checkPrice("3.79", "6 x 0,33 Liter (1.91 / l)")).toBe(true);
+    expect(checkPrice("11.50", "2,3 kg (5.- / kg)")).toBe(true);
+    expect(checkPrice("1.59", "je 500-g-Pckg. (1 kg = 2.98)")).toBe(false);
+  });
+
+  it("accepts any pack size of an offer of several products", () => {
+    const text = "je 160-g-Btl. (1 kg = 4.13) je 175-g-Btl. (1 kg = 3.77)";
+    expect(checkPrice("0.66", text)).toBe(true);
+  });
+
+  it("allows for the rounding of the base price", () => {
+    expect(checkPrice("1.99", "je 172-g-Pckg. (1 kg = 11.57)")).toBe(true);
+  });
+
+  it("has no opinion without both figures for the same measure", () => {
+    expect(checkPrice("1.49", "je 500-g-Pckg.")).toBeUndefined();
+    expect(checkPrice("1.49", "(1 kg = 2.98)")).toBeUndefined();
+    expect(checkPrice("1.49", "je St. (1 kg = 2.98)")).toBeUndefined();
+    expect(checkPrice("1.49", "0,75 Liter (4.98 / kg)")).toBeUndefined();
+  });
+
+  it("ignores the base price for app users", () => {
+    expect(checkPrice("0.88", "250 g (App: 3.52 / kg)")).toBeUndefined();
+    expect(checkPrice("1.11", "250 g (4.44 / kg) (App: 3.52 / kg)")).toBe(true);
+  });
+});
+
 describe("detectRetailer", () => {
   it("knows the leaflets by their fonts", () => {
     expect(detectRetailer([page(reweTile(18, 700, [[true, "Almkäse"]], "0.99"))])).toBe("rewe");
@@ -337,5 +481,50 @@ describe("detectRetailer", () => {
       detectRetailer([page([frag(10, 10, 8, "Helvetica", "Wochenangebote")])]),
     ).toBeUndefined();
     expect(detectRetailer([])).toBeUndefined();
+  });
+});
+
+describe("assign", () => {
+  it("prefers more pairs to the single nearest one", () => {
+    // Nearest first would take 1 and leave the second row with nothing it may have.
+    const costs = [
+      [10, 1],
+      [99, 20],
+    ];
+    expect(assign(costs, 75)).toEqual([
+      { p: 0, b: 0 },
+      { p: 1, b: 1 },
+    ]);
+  });
+
+  it("takes the pairs with the lowest total cost", () => {
+    const costs = [
+      [5, 6],
+      [6, 30],
+    ];
+    expect(assign(costs, 75)).toEqual([
+      { p: 0, b: 1 },
+      { p: 1, b: 0 },
+    ]);
+  });
+
+  it("never pairs beyond the limit", () => {
+    expect(assign([[76]], 75)).toEqual([]);
+    expect(
+      assign(
+        [
+          [3, 80],
+          [80, 80],
+        ],
+        75,
+      ),
+    ).toEqual([{ p: 0, b: 0 }]);
+  });
+
+  it("copes with more rows than columns and the other way round", () => {
+    expect(assign([[9], [2], [40]], 75)).toEqual([{ p: 1, b: 0 }]);
+    expect(assign([[9, 2, 40]], 75)).toEqual([{ p: 0, b: 1 }]);
+    expect(assign([], 75)).toEqual([]);
+    expect(assign([[], []], 75)).toEqual([]);
   });
 });

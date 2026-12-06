@@ -57,7 +57,14 @@ export interface LeafletOffer {
   basePrice?: string;
   /** "1.49" */
   price: string;
+  /**
+   * Whether pack size times base price gives the price: "confirmed", "contradicted", or absent
+   * when the leaflet does not print both. A contradicted price may belong to another offer.
+   */
+  priceCheck?: "confirmed" | "contradicted";
   oldPrice?: string;
+  /** The lower price for users of the retailer's app, where the leaflet prints one. */
+  appPrice?: string;
   /** The leaflet's own heading of the page, e.g. "Fleisch & Wurst". */
   section?: string;
   validFrom?: IsoDate;
@@ -85,6 +92,16 @@ export interface LeafletResult {
 interface Profile {
   /** Fonts only this retailer's leaflet uses. */
   fonts: RegExp;
+  /**
+   * The font of the prices, where the leaflet has one of its own. Large numbers in another
+   * font are then not prices: REWE prints the former price of some offers nearly as large.
+   */
+  priceFont?: RegExp;
+  /**
+   * Prices of at least this size head a tile of their own, with the text below them. Every
+   * other price stands at the foot of its text: one above a text belongs to the offer above.
+   */
+  heroSize?: number;
   /** Words that tell the leaflet apart when the fonts do not. */
   words: RegExp;
   /** Whether a line of a text block belongs to the product's name. */
@@ -104,6 +121,8 @@ const QUANTITY =
 const PROFILES: Record<Retailer, Profile> = {
   rewe: {
     fonts: /REWE(?:Preisschrift|Mato)/,
+    priceFont: /Preisschrift/,
+    heroSize: 50,
     words: /\brewe\.de\b/i,
     isName: (line) => /Black|Bold/.test(line.font),
     labels: /^(?:Aktion|Knaller|Neu|Vegan|Tiefpreis)$/i,
@@ -176,12 +195,26 @@ interface Price {
   right: number;
   size: number;
   old?: string;
+  /** The price for app users printed next to this one. */
+  app?: string;
+  /**
+   * Leaflets print two prices on the same spot where only one shows (one for each of two
+   * versions of the page). Every reading is kept until the base price tells which is right.
+   */
+  choices?: string[];
 }
 
-function findPrices(items: readonly Fragment[], used: Set<Fragment>): Price[] {
+function findPrices(
+  items: readonly Fragment[],
+  used: Set<Fragment>,
+  font: RegExp | undefined,
+): Price[] {
   const prices: Price[] = [];
-  for (const euros of items) {
-    if (euros.size < MIN_PRICE_SIZE) continue;
+  const large = items.filter(
+    (item) => item.size >= MIN_PRICE_SIZE && (!font || font.test(item.font)),
+  );
+  for (const euros of large) {
+    if (used.has(euros)) continue;
     if (/^\d{1,3}\.\d\d$/.test(euros.text)) {
       used.add(euros);
       prices.push({ ...euros, right: euros.x + euros.width });
@@ -192,6 +225,7 @@ function findPrices(items: readonly Fragment[], used: Set<Fragment>): Price[] {
     const cents = items
       .filter(
         (c) =>
+          !used.has(c) &&
           /^\d\d$/.test(c.text) &&
           c.size >= euros.size * 0.5 &&
           c.size <= euros.size * 0.8 &&
@@ -200,16 +234,33 @@ function findPrices(items: readonly Fragment[], used: Set<Fragment>): Price[] {
           c.y - euros.y >= -1 &&
           c.y - euros.y <= euros.size * 0.5,
       )
-      .sort((a, b) => a.x - b.x)[0];
-    if (!cents) continue;
-    used.add(euros).add(cents);
-    prices.push({
-      text: euros.text + cents.text,
+      .sort((a, b) => a.x - b.x);
+    const first = cents[0];
+    if (!first) continue;
+    // Other euros on the same spot, and the cents on the spot of the first cents.
+    const twins = large.filter(
+      (other) =>
+        !used.has(other) &&
+        /^\d{1,3}\.$/.test(other.text) &&
+        other.size === euros.size &&
+        Math.abs(other.x - euros.x) < 4 &&
+        Math.abs(other.y - euros.y) < 2,
+    );
+    const twinCents = cents.filter(
+      (c) => Math.abs(c.x - first.x) < 4 && Math.abs(c.y - first.y) < 2,
+    );
+    for (const item of [...twins, ...twinCents]) used.add(item);
+    const price: Price = {
+      text: euros.text + first.text,
       x: euros.x,
       y: euros.y,
-      right: cents.x + cents.width,
+      right: first.x + first.width,
       size: euros.size,
-    });
+    };
+    if (twins.length > 1 || twinCents.length > 1) {
+      price.choices = [...new Set(twins.flatMap((e) => twinCents.map((c) => e.text + c.text)))];
+    }
+    prices.push(price);
   }
   return prices;
 }
@@ -242,6 +293,37 @@ function findOldPrices(prices: Price[], items: readonly Fragment[], used: Set<Fr
     price.old = value;
     used.add(item);
   }
+}
+
+const APP_LABEL = /^\+ ?APP$/i;
+
+/**
+ * Takes the prices under an "+APP" sticker out of `prices` and notes each at the regular price
+ * left of it: they are a second price of the same offer, not an offer of their own.
+ */
+function takeAppPrices(prices: Price[], items: readonly Fragment[]): Price[] {
+  const labels = items.filter((item) => APP_LABEL.test(item.text));
+  const isApp = (price: Price): boolean =>
+    labels.some(
+      (label) =>
+        Math.abs(label.x - price.x) < price.size * 1.5 &&
+        label.y > price.y &&
+        label.y - price.y < price.size * 2,
+    );
+  const regular = prices.filter((price) => !isApp(price));
+  for (const app of prices.filter(isApp)) {
+    const owner = regular
+      .filter(
+        (price) =>
+          price.app === undefined &&
+          price.x < app.x &&
+          app.x - price.right < app.size * 2 &&
+          Math.abs(app.y - price.y) < app.size * 1.5,
+      )
+      .sort((a, b) => b.x - a.x)[0];
+    if (owner && !app.choices) owner.app = app.text;
+  }
+  return regular;
 }
 
 // --- text ---
@@ -336,6 +418,45 @@ function tidy(text: string): string | undefined {
   return clean || undefined;
 }
 
+// --- price check ---
+
+const AMOUNT = /((?:\d+ x )*)(\d+(?:,\d+)?)[ -]?(kg|g|ml|cl|l|Liter)\b/gi;
+const PER = /\(1 (kg|l) = (\d+\.\d\d)\)|\((\d+\.(?:\d\d|-|–)) \/ (kg|l)\)/g;
+const IN_BASE_UNITS: Record<string, [factor: number, of: "kg" | "l"]> = {
+  kg: [1, "kg"],
+  g: [0.001, "kg"],
+  l: [1, "l"],
+  liter: [1, "l"],
+  ml: [0.001, "l"],
+  cl: [0.01, "l"],
+};
+
+/**
+ * Whether one of the pack sizes in `text` times one of its base prices gives `price`. Undefined
+ * when the text does not have both for the same measure.
+ */
+export function checkPrice(price: string, text: string): boolean | undefined {
+  const bases: { per: "kg" | "l"; value: number }[] = [];
+  for (const m of text.matchAll(PER)) {
+    const per = (m[1] ?? m[4]) as "kg" | "l";
+    bases.push({ per, value: Number((m[2] ?? m[3] ?? "").replace(/[-–]/, "00")) });
+  }
+  // Base prices contain amounts themselves ("1 kg = …"): only the text around them counts.
+  let comparable = false;
+  for (const m of text.replace(PER, " ").matchAll(AMOUNT)) {
+    const [factor, of] = IN_BASE_UNITS[(m[3] ?? "").toLowerCase()] ?? [0, "kg"];
+    const packs = [...(m[1] ?? "").matchAll(/(\d+) x/g)].reduce((n, k) => n * Number(k[1]), 1);
+    const amount = packs * Number((m[2] ?? "").replace(",", ".")) * factor;
+    for (const base of bases) {
+      if (base.per !== of || !(amount > 0)) continue;
+      comparable = true;
+      const expected = amount * base.value;
+      if (Math.abs(expected - Number(price)) <= Math.max(0.02, expected * 0.012)) return true;
+    }
+  }
+  return comparable ? false : undefined;
+}
+
 // --- pairing ---
 
 const MAX_DISTANCE = 75;
@@ -346,9 +467,10 @@ const OVERHANG = 15; // a price below its text may start a little left of it
 
 /**
  * How far a price is from a text block. The price stands right of its text or below it, never
- * left of it: the text of the next offer to the right is often nearer than the price's own.
+ * left of it or above it: the text of the next offer is often nearer than the price's own.
  */
-function distance(price: Price, block: Block): number {
+function distance(price: Price, block: Block, heroSize = Infinity): number {
+  if (price.y > block.top && price.size < heroSize) return Infinity;
   const dx = Math.max(
     price.x < block.x - OVERHANG ? block.x - price.x : 0,
     price.x - Math.max(block.right, block.x + COLUMN_WIDTH),
@@ -358,6 +480,76 @@ function distance(price: Price, block: Block): number {
   return Math.hypot(dx, dy);
 }
 
+/**
+ * Pairs rows and columns one to one: as many pairs as possible with a cost of `limit` at most,
+ * and among those the pairs with the lowest total cost (Hungarian algorithm). Taking the nearest
+ * pair first leaves offers over: a price that is nearest to its neighbour's text takes it away.
+ */
+export function assign(
+  costs: readonly (readonly number[])[],
+  limit: number,
+): { p: number; b: number }[] {
+  const rows = costs.length;
+  const cols = costs[0]?.length ?? 0;
+  const n = Math.max(rows, cols);
+  if (rows === 0 || cols === 0) return [];
+  const FORBIDDEN = (limit + 1) * (n + 1); // dearer than any set of allowed pairs
+  const cost = (i: number, j: number): number => {
+    const value = costs[i]?.[j];
+    return value !== undefined && value <= limit ? value : FORBIDDEN;
+  };
+  // Potentials `u`, `v` and the row matched to each column; index 0 is a sentinel.
+  const u = new Array<number>(n + 1).fill(0);
+  const v = new Array<number>(n + 1).fill(0);
+  const rowOf = new Array<number>(n + 1).fill(0);
+  const way = new Array<number>(n + 1).fill(0);
+  for (let i = 1; i <= n; i++) {
+    rowOf[0] = i;
+    let j0 = 0;
+    const min = new Array<number>(n + 1).fill(Infinity);
+    const done = new Array<boolean>(n + 1).fill(false);
+    do {
+      done[j0] = true;
+      const i0 = rowOf[j0] ?? 0;
+      let delta = Infinity;
+      let j1 = 0;
+      for (let j = 1; j <= n; j++) {
+        if (done[j]) continue;
+        const reduced = cost(i0 - 1, j - 1) - (u[i0] ?? 0) - (v[j] ?? 0);
+        if (reduced < (min[j] ?? Infinity)) {
+          min[j] = reduced;
+          way[j] = j0;
+        }
+        if ((min[j] ?? Infinity) < delta) {
+          delta = min[j] ?? Infinity;
+          j1 = j;
+        }
+      }
+      for (let j = 0; j <= n; j++) {
+        if (done[j]) {
+          u[rowOf[j] ?? 0] = (u[rowOf[j] ?? 0] ?? 0) + delta;
+          v[j] = (v[j] ?? 0) - delta;
+        } else {
+          min[j] = (min[j] ?? Infinity) - delta;
+        }
+      }
+      j0 = j1;
+    } while (rowOf[j0] !== 0);
+    do {
+      const j1 = way[j0] ?? 0;
+      rowOf[j0] = rowOf[j1] ?? 0;
+      j0 = j1;
+    } while (j0 !== 0);
+  }
+  const pairs: { p: number; b: number }[] = [];
+  for (let j = 1; j <= n; j++) {
+    const i = (rowOf[j] ?? 0) - 1;
+    const value = costs[i]?.[j - 1];
+    if (value !== undefined && value <= limit) pairs.push({ p: i, b: j - 1 });
+  }
+  return pairs.sort((a, b) => a.p - b.p);
+}
+
 function pageOffers(
   page: LeafletPage,
   retailer: Retailer,
@@ -365,7 +557,7 @@ function pageOffers(
 ): { offers: LeafletOffer[]; unparsed: Unparsed[] } {
   const profile = PROFILES[retailer];
   const used = new Set<Fragment>();
-  const prices = findPrices(page.items, used);
+  const prices = takeAppPrices(findPrices(page.items, used, profile.priceFont), page.items);
   findOldPrices(prices, page.items, used);
 
   let section: string | undefined;
@@ -390,10 +582,10 @@ function pageOffers(
       block.lines.some((line) => profile.isName(line) || BASE_PRICE.test(line.text)),
   );
 
-  const pairs = prices
-    .flatMap((price, p) => blocks.map((block, b) => ({ p, b, gap: distance(price, block) })))
-    .filter((pair) => pair.gap <= MAX_DISTANCE)
-    .sort((a, b) => a.gap - b.gap);
+  const pairs = assign(
+    prices.map((price) => blocks.map((block) => distance(price, block, profile.heroSize))),
+    MAX_DISTANCE,
+  );
   const offers: LeafletOffer[] = [];
   const unparsed: Unparsed[] = [];
   const pricesDone = new Set<number>();
@@ -405,12 +597,19 @@ function pageOffers(
     pricesDone.add(p);
     blocksDone.add(b);
     const name = tidy(joinLines(block.lines.filter(profile.isName).map((line) => line.text)));
-    const value = Number(price.text);
-    if (!name || name.length > MAX_NAME || !(value > 0) || value >= MAX_PRICE) {
+    const details = block.lines.filter((line) => !profile.isName(line)).map((line) => line.text);
+    // Of two prices on one spot, only the base price can tell which one shows.
+    const amount = price.choices
+      ? price.choices.find((choice) => checkPrice(choice, details.join(" ")) === true)
+      : price.text;
+    const value = Number(amount);
+    if (!amount || !name || name.length > MAX_NAME || !(value > 0) || value >= MAX_PRICE) {
       const text = block.lines.map((line) => line.text).join(" | ");
-      unparsed.push({ page: page.page, kind: "price", text: `${price.text}: ${text}` });
+      const shown = (price.choices ?? [price.text]).join(" / ");
+      unparsed.push({ page: page.page, kind: "price", text: `${shown}: ${text}` });
       continue;
     }
+    const check = checkPrice(amount, details.join(" "));
     // An offer of several products names a pack size and a base price for each: the first
     // of them is kept as the offer's, the others stay in the description.
     let basePrice: string | undefined;
@@ -438,7 +637,7 @@ function pageOffers(
       retailer,
       page: page.page,
       name,
-      price: price.text,
+      price: amount,
       box: {
         x: left,
         y: bottom,
@@ -450,7 +649,9 @@ function pageOffers(
     if (description) offer.description = description;
     if (unit) offer.unit = unit;
     if (basePrice) offer.basePrice = basePrice;
-    if (price.old) offer.oldPrice = price.old;
+    if (price.old && Number(price.old) > value) offer.oldPrice = price.old;
+    if (price.app && Number(price.app) < value) offer.appPrice = price.app;
+    if (check !== undefined) offer.priceCheck = check ? "confirmed" : "contradicted";
     if (section) offer.section = section;
     if (validity) {
       offer.validFrom = validity.from;
@@ -459,7 +660,9 @@ function pageOffers(
     offers.push(offer);
   }
   prices.forEach((price, p) => {
-    if (!pricesDone.has(p)) unparsed.push({ page: page.page, kind: "price", text: price.text });
+    if (pricesDone.has(p)) return;
+    const shown = (price.choices ?? [price.text]).join(" / ");
+    unparsed.push({ page: page.page, kind: "price", text: shown });
   });
   blocks.forEach((block, b) => {
     if (blocksDone.has(b) || !block.lines.some((line) => BASE_PRICE.test(line.text))) return;
