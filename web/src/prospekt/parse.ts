@@ -65,10 +65,15 @@ export interface LeafletOffer {
   oldPrice?: string;
   /** The lower price for users of the retailer's app, where the leaflet prints one. */
   appPrice?: string;
+  /** The lower price for holders of the PAYBACK card, where the leaflet prints one. */
+  paybackPrice?: string;
   /** The leaflet's own heading of the page, e.g. "Fleisch & Wurst". */
   section?: string;
   validFrom?: IsoDate;
+  /** Absent where the leaflet only says from when ("ab Samstag"). */
   validTo?: IsoDate;
+  /** On a page of the regular assortment ("Dauerhaft im Sortiment"): not a weekly offer. */
+  permanent?: true;
   /** Text and price together, in page coordinates. */
   box: Box;
 }
@@ -88,6 +93,9 @@ export interface LeafletResult {
 }
 
 // --- the retailers ---
+
+/** The days a page's offers apply, or "permanent" for a page of the regular assortment. */
+type Validity = { from: IsoDate; to?: IsoDate } | "permanent";
 
 interface Profile {
   /** Fonts only this retailer's leaflet uses. */
@@ -111,7 +119,7 @@ interface Profile {
   unit: RegExp;
   section?: RegExp;
   /** Validity printed in the leaflet: the whole leaflet (`first`) or page by page. */
-  validity: (text: string) => { from: IsoDate; to: IsoDate } | undefined;
+  validity: (text: string) => Validity | undefined;
   validityPerPage: boolean;
 }
 
@@ -142,17 +150,27 @@ const PROFILES: Record<Retailer, Profile> = {
     words: /\bnetto-online\.de\b|Netto Marken-Discount/i,
     isName: (line) => line.font.includes("Frankfurter"),
     labels:
-      /^(?:SPAREN|Dauertiefpreis|auch online|ab|Aktion|PROTEIN|unverpackt|pro 100 ?g|bis zu)$/i,
+      /^(?:SPAREN|Dauertiefpreis|(?:auch|nur) online|auch|nur|online|ab|je|Aktion|PROTEIN|unverpackt|pro (?:100 ?g|kg)|bis zu|mit|ohne PAYBACK|max\. Abgabemenge.*|UVP)$/i,
     unit: new RegExp(`(?:^| )(${QUANTITY}[^()]*)`),
     section: /<<page-section>>(.+?)<<\/>>/,
     validity: (text) => {
-      const m = /(\d\d)\.(\d\d)\. ?– ?\p{L}+ (\d\d)\.(\d\d)\.(\d\d)\b/u.exec(text);
-      if (!m) return undefined;
-      const year = 2000 + Number(m[5]);
-      const to = `${year}-${m[4]}-${m[3]}`;
-      const from = `${year}-${m[2]}-${m[1]}`;
-      // A week over New Year starts in the year before.
-      return { from: from > to ? `${year - 1}-${m[2]}-${m[1]}` : from, to };
+      if (text.includes("Dauerhaft im Sortiment")) return "permanent";
+      const iso = (day: string, month: string, year: string): IsoDate =>
+        `${year.length === 2 ? `20${year}` : year}-${month.padStart(2, "0")}-${day.padStart(2, "0")}`;
+      // "Montag 07.12. – Samstag 12.12.26"
+      const range = /(\d\d?)\.(\d\d?)\. ?– ?\p{L}+,? (\d\d?)\.(\d\d?)\.(\d{4}|\d\d)\b/u.exec(text);
+      if (range) {
+        const [, d1 = "", m1 = "", d2 = "", m2 = "", year = ""] = range;
+        const to = iso(d2, m2, year);
+        const from = iso(d1, m1, year);
+        // A week over New Year starts in the year before.
+        return { from: from > to ? iso(d1, m1, String(Number(to.slice(0, 4)) - 1)) : from, to };
+      }
+      // "Dienstag, 08.12.2026", "Freitag 11.12.26", "ab Samstag, 05.12.26"
+      const day = /(ab )?\p{L}+tag,? (\d\d?)\.(\d\d?)\.(\d{4}|\d\d)\b/u.exec(text);
+      if (!day) return undefined;
+      const from = iso(day[2] ?? "", day[3] ?? "", day[4] ?? "");
+      return day[1] ? { from } : { from, to: from };
     },
     validityPerPage: true,
   },
@@ -185,8 +203,11 @@ export function detectRetailer(pages: readonly LeafletPage[]): Retailer | undefi
 
 // --- prices ---
 
-const MIN_PRICE_SIZE = 20;
-const MAX_PRICE = 1000;
+const MIN_PRICE_SIZE = 18;
+const MAX_PRICE = 10000;
+const HEADER_SIZE = 12;
+
+const EUROS = /^(?:\d{1,4}|\d{1,3}\.\d{3})\.$/; // "3.", "1299.", "1.499."
 
 interface Price {
   text: string;
@@ -197,6 +218,8 @@ interface Price {
   old?: string;
   /** The price for app users printed next to this one. */
   app?: string;
+  /** The price for holders of the PAYBACK card printed next to this one. */
+  payback?: string;
   /**
    * Leaflets print two prices on the same spot where only one shows (one for each of two
    * versions of the page). Every reading is kept until the base price tells which is right.
@@ -218,6 +241,28 @@ function findPrices(
     if (/^\d{1,3}\.\d\d$/.test(euros.text)) {
       used.add(euros);
       prices.push({ ...euros, right: euros.x + euros.width });
+      continue;
+    }
+    if (!EUROS.test(euros.text)) continue;
+    // A whole number of euros has a dash for cents ("1.–"), set over the end of the euros.
+    const dash = items.find(
+      (c) =>
+        !used.has(c) &&
+        /^[–-]$/.test(c.text) &&
+        c.size >= euros.size * 0.5 &&
+        c.x > euros.x &&
+        c.x - (euros.x + euros.width) <= euros.size * 0.4 &&
+        Math.abs(c.y - euros.y) <= euros.size * 0.5,
+    );
+    if (dash) {
+      used.add(euros).add(dash);
+      prices.push({
+        text: `${euros.text.replace(/\./g, "")}.00`,
+        x: euros.x,
+        y: euros.y,
+        right: Math.max(euros.x + euros.width, dash.x + dash.width),
+        size: euros.size,
+      });
       continue;
     }
     if (!/^\d{1,3}\.$/.test(euros.text)) continue;
@@ -296,21 +341,37 @@ function findOldPrices(prices: Price[], items: readonly Fragment[], used: Set<Fr
 }
 
 const APP_LABEL = /^\+ ?APP$/i;
+const WITH_PAYBACK = /^mit(?: PAYBACK)?$/;
+const WITHOUT_PAYBACK = /^ohne PAYBACK$/;
+
+/** Whether a sticker with this text stands right above the price. */
+function hasSticker(price: Price, items: readonly Fragment[], text: RegExp): boolean {
+  return items.some(
+    (item) =>
+      text.test(item.text) &&
+      Math.abs(item.x - price.x) < price.size * 1.5 &&
+      item.y > price.y &&
+      item.y - price.y < price.size * 2,
+  );
+}
 
 /**
- * Takes the prices under an "+APP" sticker out of `prices` and notes each at the regular price
- * left of it: they are a second price of the same offer, not an offer of their own.
+ * Takes the second prices of offers out of `prices` and notes each at the regular price of its
+ * offer: the price under an "+APP" sticker at the regular price left of it, the price "mit
+ * PAYBACK" at the price "ohne PAYBACK" next to it. A second price whose regular price is not
+ * found is returned in `orphans`: it must not pass for the price of the offer.
  */
-function takeAppPrices(prices: Price[], items: readonly Fragment[]): Price[] {
-  const labels = items.filter((item) => APP_LABEL.test(item.text));
-  const isApp = (price: Price): boolean =>
-    labels.some(
-      (label) =>
-        Math.abs(label.x - price.x) < price.size * 1.5 &&
-        label.y > price.y &&
-        label.y - price.y < price.size * 2,
-    );
-  const regular = prices.filter((price) => !isApp(price));
+function takeSecondPrices(
+  prices: Price[],
+  items: readonly Fragment[],
+): { regular: Price[]; orphans: Price[] } {
+  const isApp = (price: Price): boolean => hasSticker(price, items, APP_LABEL);
+  const isPayback = (price: Price): boolean =>
+    !isApp(price) &&
+    hasSticker(price, items, WITH_PAYBACK) &&
+    !hasSticker(price, items, WITHOUT_PAYBACK);
+  const regular = prices.filter((price) => !isApp(price) && !isPayback(price));
+  const orphans: Price[] = [];
   for (const app of prices.filter(isApp)) {
     const owner = regular
       .filter(
@@ -322,8 +383,25 @@ function takeAppPrices(prices: Price[], items: readonly Fragment[]): Price[] {
       )
       .sort((a, b) => b.x - a.x)[0];
     if (owner && !app.choices) owner.app = app.text;
+    else orphans.push(app);
   }
-  return regular;
+  for (const payback of prices.filter(isPayback)) {
+    const owner = regular
+      .filter(
+        (price) =>
+          price.payback === undefined &&
+          hasSticker(price, items, WITHOUT_PAYBACK) &&
+          Math.hypot(price.x - payback.x, price.y - payback.y) < payback.size * 4,
+      )
+      .sort(
+        (a, b) =>
+          Math.hypot(a.x - payback.x, a.y - payback.y) -
+          Math.hypot(b.x - payback.x, b.y - payback.y),
+      )[0];
+    if (owner && !payback.choices) owner.payback = payback.text;
+    else orphans.push(payback);
+  }
+  return { regular, orphans };
 }
 
 // --- text ---
@@ -464,20 +542,41 @@ const MAX_NAME = 90; // longer bold text is a notice, not a product
 
 const COLUMN_WIDTH = 100; // a price belongs to the text left of it, however short its lines are
 const OVERHANG = 15; // a price below its text may start a little left of it
+const HERO_GAP = 0.5;
+const UNDERHANG = 45;
+const SIDEWAYS = 0.35; // tiles are wide: a gap to the right counts less than one downwards
 
 /**
- * How far a price is from a text block. The price stands right of its text or below it, never
- * left of it or above it: the text of the next offer is often nearer than the price's own.
+ * How far a price is from a text block; Infinity where it cannot be the block's price. The
+ * price stands right of its text or below it, never left of it or above it: the text of the
+ * next offer is often nearer than the price's own.
  */
 function distance(price: Price, block: Block, heroSize = Infinity): number {
-  if (price.y > block.top && price.size < heroSize) return Infinity;
-  const dx = Math.max(
-    price.x < block.x - OVERHANG ? block.x - price.x : 0,
-    price.x - Math.max(block.right, block.x + COLUMN_WIDTH),
-    0,
+  const hero = price.size >= heroSize;
+  if (price.y > block.top && !hero) return Infinity;
+  // Prices are set flush right, so a price of many digits reaches left of the text above it:
+  // its middle tells better than its left edge whether it stands under the text or left of it.
+  // Only a price that is clearly below the text may stand further left: a second price takes
+  // the place on the right.
+  const under = price.y + price.size < block.bottom;
+  if ((price.x + price.right) / 2 < block.x - (under ? UNDERHANG : 0)) return Infinity;
+  const dx = Math.max(price.x - Math.max(block.right, block.x + COLUMN_WIDTH), 0);
+  const below = Math.max(block.bottom - (price.y + price.size * 0.7), 0);
+  // A hero price stands above the picture and the picture above the text.
+  const above = Math.max(price.y - block.top, 0) * HERO_GAP;
+  return Math.hypot(dx * SIDEWAYS, below + above);
+}
+
+/** Whether the text of another offer stands between a text block and a price right of it. */
+function separated(price: Price, block: Block, blocks: readonly Block[]): boolean {
+  return blocks.some(
+    (other) =>
+      other !== block &&
+      other.x > block.x + OVERHANG &&
+      other.x < price.x - OVERHANG &&
+      other.bottom < price.y + price.size &&
+      other.top > price.y,
   );
-  const dy = Math.max(block.bottom - (price.y + price.size * 0.7), price.y - block.top, 0);
-  return Math.hypot(dx, dy);
 }
 
 /**
@@ -553,11 +652,14 @@ export function assign(
 function pageOffers(
   page: LeafletPage,
   retailer: Retailer,
-  validity: { from: IsoDate; to: IsoDate } | undefined,
+  validity: Validity | undefined,
 ): { offers: LeafletOffer[]; unparsed: Unparsed[] } {
   const profile = PROFILES[retailer];
   const used = new Set<Fragment>();
-  const prices = takeAppPrices(findPrices(page.items, used, profile.priceFont), page.items);
+  const { regular: prices, orphans } = takeSecondPrices(
+    findPrices(page.items, used, profile.priceFont),
+    page.items,
+  );
   findOldPrices(prices, page.items, used);
 
   let section: string | undefined;
@@ -583,7 +685,11 @@ function pageOffers(
   );
 
   const pairs = assign(
-    prices.map((price) => blocks.map((block) => distance(price, block, profile.heroSize))),
+    prices.map((price) =>
+      blocks.map((block) =>
+        separated(price, block, blocks) ? Infinity : distance(price, block, profile.heroSize),
+      ),
+    ),
     MAX_DISTANCE,
   );
   const offers: LeafletOffer[] = [];
@@ -651,11 +757,14 @@ function pageOffers(
     if (basePrice) offer.basePrice = basePrice;
     if (price.old && Number(price.old) > value) offer.oldPrice = price.old;
     if (price.app && Number(price.app) < value) offer.appPrice = price.app;
+    if (price.payback && Number(price.payback) < value) offer.paybackPrice = price.payback;
     if (check !== undefined) offer.priceCheck = check ? "confirmed" : "contradicted";
     if (section) offer.section = section;
-    if (validity) {
+    if (validity === "permanent") {
+      offer.permanent = true;
+    } else if (validity) {
       offer.validFrom = validity.from;
-      offer.validTo = validity.to;
+      if (validity.to) offer.validTo = validity.to;
     }
     offers.push(offer);
   }
@@ -664,6 +773,9 @@ function pageOffers(
     const shown = (price.choices ?? [price.text]).join(" / ");
     unparsed.push({ page: page.page, kind: "price", text: shown });
   });
+  for (const orphan of orphans) {
+    unparsed.push({ page: page.page, kind: "price", text: `${orphan.text} (App/PAYBACK)` });
+  }
   blocks.forEach((block, b) => {
     if (blocksDone.has(b) || !block.lines.some((line) => BASE_PRICE.test(line.text))) return;
     const text = block.lines.map((line) => line.text).join(" | ");
@@ -678,15 +790,22 @@ function pageOffers(
  */
 export function parseLeaflet(pages: readonly LeafletPage[], retailer: Retailer): LeafletResult {
   const profile = PROFILES[retailer];
+  // Headers are set large; dates in small print belong to coupons and competitions.
+  const headerOf = (page: LeafletPage): string =>
+    page.items
+      .filter((item) => item.size >= HEADER_SIZE)
+      .map((item) => item.text)
+      .join("\n");
   const textOf = (page: LeafletPage): string => page.items.map((item) => item.text).join("\n");
-  let validity = profile.validityPerPage
+  const whole = profile.validityPerPage
     ? undefined
     : pages.map((page) => profile.validity(textOf(page))).find((v) => v !== undefined);
   const offers: LeafletOffer[] = [];
   const unparsed: Unparsed[] = [];
   const seen = new Set<string>();
   for (const page of pages) {
-    if (profile.validityPerPage) validity = profile.validity(textOf(page)) ?? validity;
+    // A page without a header says nothing: the validity of the page before is not its own.
+    const validity = profile.validityPerPage ? profile.validity(headerOf(page)) : whole;
     const found = pageOffers(page, retailer, validity);
     for (const offer of found.offers) {
       const key = [offer.name, offer.unit ?? "", offer.price].join("|").toLowerCase();

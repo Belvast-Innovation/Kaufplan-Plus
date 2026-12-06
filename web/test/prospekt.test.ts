@@ -431,6 +431,228 @@ describe("prices that need a second look", () => {
   });
 });
 
+describe("where a price may stand", () => {
+  const tile = (x: number, name: string) => [
+    frag(x, 372, 7.5, BOLD, name),
+    frag(x, 363, 7.5, BODY, "je 1 kg"),
+  ];
+  const digits = (x: number, y: number, euros: string, cents: string) => [
+    frag(x, y, 41, DIGITS, euros),
+    frag(x + euros.length * 8.5, y + 9, 28.7, DIGITS, cents),
+  ];
+
+  it("reaches across a wide tile for the price right of the text", () => {
+    // Text at the left edge of each tile, the price 230 pt further right.
+    const items = [
+      ...tile(18, "Kalbsrücken"),
+      ...digits(251, 356, "3.", "99"),
+      ...tile(325, "Kalbshaxe"),
+      ...digits(558, 356, "1.", "29"),
+    ];
+    const result = parseLeaflet([page(items)], "rewe");
+    expect(result.offers.map((o) => [o.name, o.price])).toEqual([
+      ["Kalbsrücken", "3.99"],
+      ["Kalbshaxe", "1.29"],
+    ]);
+  });
+
+  it("never gives a text the price left of it", () => {
+    const items = [...digits(251, 356, "3.", "99"), ...tile(325, "Kalbshaxe")];
+    const result = parseLeaflet([page(items)], "rewe");
+    expect(result.offers).toEqual([]);
+    expect(result.unparsed).toHaveLength(1);
+  });
+
+  it("does not reach across the text of another offer", () => {
+    const items = [
+      ...tile(18, "Kalbsrücken"),
+      ...tile(171, "Kalbshaxe"),
+      ...digits(251, 356, "1.", "29"),
+    ];
+    const result = parseLeaflet([page(items)], "rewe");
+    expect(result.offers.map((o) => o.name)).toEqual(["Kalbshaxe"]);
+  });
+
+  it("lets a price of many digits under the text start left of it", () => {
+    const items = [
+      frag(248.5, 592, 7.5, BOLD, "Maison Brut"),
+      frag(248.5, 583, 7.5, BOLD, "Champagner"),
+      frag(248.5, 574, 7.5, BODY, "je 0,75-l-Fl."),
+      frag(248.5, 565, 7.5, BODY, "(1 l = 46.65)"),
+      { ...frag(231, 499, 41, DIGITS, "34."), width: 43.7 },
+      frag(266.5, 508, 28.7, DIGITS, "99"),
+    ];
+    const [offer] = parseLeaflet([page(items)], "rewe").offers;
+    expect(offer).toMatchObject({ name: "Maison Brut Champagner", price: "34.99" });
+  });
+});
+
+describe("Netto's other prices", () => {
+  it("reads a whole number of euros with a dash for cents", () => {
+    const bananas = [
+      frag(160, 626, 9, NAME, "Bananen"),
+      frag(160, 616, 7.5, TEXT, "Costa Rica"),
+      frag(160, 598, 7.5, TEXT, "1 kg"),
+      { ...frag(163.3, 541.6, 37, NAME, "1."), width: 21.4 },
+      { ...frag(175.4, 543.2, 35.2, NAME, "–"), width: 13.3 },
+      frag(190, 535, 8, NAME, "1.29"),
+    ];
+    const result = parseLeaflet([page(bananas)], "netto");
+    expect(result.offers.map((o) => [o.name, o.price, o.oldPrice])).toEqual([
+      ["Bananen", "1.00", "1.29"],
+    ]);
+  });
+
+  it("reads prices of four digits, with or without a dot for the thousands", () => {
+    const sauna = (x: number, name: string, euros: string, width: number) => [
+      frag(x, 330, 9, NAME, name),
+      frag(x, 320, 7.5, TEXT, "• Massivholz"),
+      frag(x, 311, 7.5, TEXT, "• für 4 Personen"),
+      frag(x, 302, 7.5, TEXT, "• inkl. Ofen"),
+      { ...frag(x - 48, 219, 37, NAME, euros), width },
+      { ...frag(x - 48 + width - 9, 220.7, 35.2, NAME, "–"), width: 13.3 },
+    ];
+    const items = [
+      ...sauna(152, "Sauna Nord", "1299.", 79),
+      ...sauna(400, "Fasssauna", "1.499.", 90),
+    ];
+    const result = parseLeaflet([page(items)], "netto");
+    expect(result.offers.map((o) => [o.name, o.price])).toEqual([
+      ["Sauna Nord", "1299.00"],
+      ["Fasssauna", "1499.00"],
+    ]);
+  });
+
+  const tea = [
+    frag(427, 320, 9, NAME, "Quellwasser"),
+    frag(427, 310, 9, NAME, "Früchtetee"),
+    frag(427, 300, 7.5, TEXT, "teilw. koffeinhaltig,"),
+    frag(427, 291, 7.5, TEXT, "versch. Sorten"),
+    frag(427, 282, 7.5, TEXT, "in der"),
+    frag(427, 273, 7.5, TEXT, "PET-Flasche"),
+    frag(427, 264, 7.5, TEXT, "gekühlt"),
+    frag(427, 255, 7.5, TEXT, "0,75 Liter"),
+    frag(427, 246, 7.5, TEXT, "zzgl. Pfand 0.25"),
+    frag(427, 237, 7, TEXT, "(2.25 / l)"),
+  ];
+  const withPayback = [
+    frag(481, 273, 11, NAME, "mit"),
+    { ...frag(494.7, 236, 37, NAME, "1."), width: 21.4 },
+    frag(509.7, 246.6, 21.6, NAME, "29"),
+  ];
+
+  it("reads the price with PAYBACK as a second price of the offer", () => {
+    const items = [
+      ...tea,
+      frag(497, 315.6, 7.5, NAME, "ohne PAYBACK"),
+      { ...frag(512.9, 294.1, 18.5, NAME, "1."), width: 10.8 },
+      frag(520.7, 298.7, 10.8, NAME, "69"),
+      ...withPayback,
+    ];
+    const result = parseLeaflet([page(items)], "netto");
+    expect(result.unparsed).toEqual([]);
+    expect(result.offers).toHaveLength(1);
+    expect(result.offers[0]).toMatchObject({
+      name: "Quellwasser Früchtetee",
+      price: "1.69",
+      paybackPrice: "1.29",
+      priceCheck: "confirmed",
+    });
+  });
+
+  it("does not pass a PAYBACK price off as the price when the regular one is not found", () => {
+    const result = parseLeaflet([page([...tea, ...withPayback])], "netto");
+    expect(result.offers).toEqual([]);
+    expect(result.unparsed.map((u) => u.text)).toContain("1.29 (App/PAYBACK)");
+  });
+
+  it("lets the regular price stand left under the text when an app price takes the right", () => {
+    const yoghurt = [
+      frag(125, 716, 9, NAME, "Hofjoghurt"),
+      frag(125, 669, 7.5, TEXT, "500 g"),
+      frag(125, 659, 7, TEXT, "(1.98 / kg)"),
+      frag(125, 650, 7, TEXT, "(App: 1.78 / kg)"),
+      frag(153, 634, 12, NAME, "+APP"),
+      { ...frag(138.7, 605.4, 26, NAME, "0."), width: 25.5 },
+      frag(159.4, 614, 15.2, NAME, "89"),
+      { ...frag(88.3, 590.4, 23.5, NAME, "0."), width: 23 },
+      frag(106.8, 596.8, 13.7, NAME, "99"),
+    ];
+    // the lines between name and pack size
+    yoghurt.push(frag(125, 706, 9, NAME, "natur"), frag(125, 696, 7.5, TEXT, "gekühlt"));
+    yoghurt.push(frag(125, 687.5, 7.5, TEXT, "1,5% Fett"), frag(125, 679, 7.5, TEXT, "im Becher"));
+    const result = parseLeaflet([page(yoghurt)], "netto");
+    expect(result.offers.map((o) => [o.name, o.price, o.appPrice])).toEqual([
+      ["Hofjoghurt natur", "0.99", "0.89"],
+    ]);
+  });
+
+  it("does not take the online stickers for a product", () => {
+    const soup = [
+      frag(485, 135, 9, NAME, "Erbsensuppe"),
+      frag(485, 125, 7.5, TEXT, "480 ml"),
+      frag(485, 115, 7, TEXT, "(5.19 / l)"),
+      frag(489, 96, 9, NAME, "Dauertiefpreis"),
+      frag(456, 58.3, 6.5, NAME, "auch"),
+      frag(456, 51.9, 6.5, NAME, "online"),
+      { ...frag(490, 57.4, 37, NAME, "2."), width: 30.5 },
+      frag(514, 68, 21.5, NAME, "49"),
+    ];
+    const result = parseLeaflet([page(soup)], "netto");
+    expect(result.offers.map((o) => [o.name, o.price])).toEqual([["Erbsensuppe", "2.49"]]);
+  });
+});
+
+describe("Netto's validity headers", () => {
+  const bread = nettoTile(26, 520, ["Landbrot"], ["1000 g"], "1.29");
+  const dated = (header: string) =>
+    parseLeaflet([page([frag(169, 769, 16, NAME, header), ...bread])], "netto").offers[0];
+
+  it("reads a single day", () => {
+    expect(dated("Dienstag, 08.12.2026")).toMatchObject({
+      validFrom: "2026-12-08",
+      validTo: "2026-12-08",
+    });
+    expect(dated("Freitag 11.12.26")).toMatchObject({
+      validFrom: "2026-12-11",
+      validTo: "2026-12-11",
+    });
+  });
+
+  it("reads days without a leading zero", () => {
+    expect(dated("Montag 7.12. – Samstag 12.12.26")).toMatchObject({
+      validFrom: "2026-12-07",
+      validTo: "2026-12-12",
+    });
+  });
+
+  it("reads an open end", () => {
+    const offer = dated("ab Samstag, 05.12.26");
+    expect(offer?.validFrom).toBe("2026-12-05");
+    expect(offer).not.toHaveProperty("validTo");
+  });
+
+  it("marks the offers of a page of the regular assortment", () => {
+    const offer = dated("Dauerhaft im Sortiment");
+    expect(offer?.permanent).toBe(true);
+    expect(offer).not.toHaveProperty("validFrom");
+  });
+
+  it("does not carry a validity over to a page without a header", () => {
+    const first = [frag(169, 769, 16, NAME, "Montag 07.12. – Samstag 12.12.26"), ...bread];
+    const second = nettoTile(26, 520, ["Butterkeks"], ["200 g"], "0.99");
+    const offers = parseLeaflet([page(first, 1), page(second, 2)], "netto").offers;
+    expect(offers[0]?.validFrom).toBe("2026-12-07");
+    expect(offers[1]).not.toHaveProperty("validFrom");
+    expect(offers[1]).not.toHaveProperty("permanent");
+  });
+
+  it("ignores dates in small print", () => {
+    const items = [frag(30, 700, 8.5, NAME, "Gültig von 07.12. - 12.12.26"), ...bread];
+    expect(parseLeaflet([page(items)], "netto").offers[0]).not.toHaveProperty("validFrom");
+  });
+});
+
 describe("checkPrice", () => {
   it("multiplies pack size and base price", () => {
     expect(checkPrice("1.49", "je 500-g-Pckg. (1 kg = 2.98)")).toBe(true);
