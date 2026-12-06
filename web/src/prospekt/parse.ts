@@ -167,7 +167,10 @@ const PROFILES: Record<Retailer, Profile> = {
         return { from: from > to ? iso(d1, m1, String(Number(to.slice(0, 4)) - 1)) : from, to };
       }
       // "Dienstag, 08.12.2026", "Freitag 11.12.26", "ab Samstag, 05.12.26"
-      const day = /(ab )?\p{L}+tag,? (\d\d?)\.(\d\d?)\.(\d{4}|\d\d)\b/u.exec(text);
+      const day =
+        /(ab )?(?:Montag|Dienstag|Mittwoch|Donnerstag|Freitag|Samstag|Sonntag),? (\d\d?)\.(\d\d?)\.(\d{4}|\d\d)\b/.exec(
+          text,
+        );
       if (!day) return undefined;
       const from = iso(day[2] ?? "", day[3] ?? "", day[4] ?? "");
       return day[1] ? { from } : { from, to: from };
@@ -204,6 +207,8 @@ export function detectRetailer(pages: readonly LeafletPage[]): Retailer | undefi
 // --- prices ---
 
 const MIN_PRICE_SIZE = 18;
+// A price set in one piece is rare; former prices on posters are set in one piece and large.
+const MIN_WHOLE_PRICE_SIZE = 20;
 const MAX_PRICE = 10000;
 const HEADER_SIZE = 12;
 
@@ -238,7 +243,7 @@ function findPrices(
   );
   for (const euros of large) {
     if (used.has(euros)) continue;
-    if (/^\d{1,3}\.\d\d$/.test(euros.text)) {
+    if (/^\d{1,3}\.\d\d$/.test(euros.text) && euros.size >= MIN_WHOLE_PRICE_SIZE) {
       used.add(euros);
       prices.push({ ...euros, right: euros.x + euros.width });
       continue;
@@ -540,6 +545,10 @@ export function checkPrice(price: string, text: string): boolean | undefined {
 // --- pairing ---
 
 const MAX_DISTANCE = 75;
+const ORDINARY_PRICE = 40; // the size of the price of an ordinary tile
+const POSTER_PRICE_SIZE = 60;
+const POSTER_TEXT_SIZE = 20;
+const POSTER_LINE_WIDTH = 330;
 const MAX_NAME = 90; // longer bold text is a notice, not a product
 
 const COLUMN_WIDTH = 100; // a price belongs to the text left of it, however short its lines are
@@ -836,14 +845,56 @@ function pageOffers(
     return offer;
   };
 
+  // A larger price belongs to a larger tile: distances count in proportion.
   const pairs = assign(
     prices.map((price) =>
       blocks.map((block) =>
-        separated(price, block, blocks) ? Infinity : distance(price, block, profile.heroSize),
+        separated(price, block, blocks)
+          ? Infinity
+          : distance(price, block, profile.heroSize) / Math.max(1, price.size / ORDINARY_PRICE),
       ),
     ),
     MAX_DISTANCE,
   );
+
+  // Posters: a page or half a page for one product, its name in large type at the left edge
+  // and a very large price at the right edge, on the same height.
+  const paired = new Set(pairs.map((pair) => pair.p));
+  const posters = toBlocks(
+    toLines(
+      page.items.filter(
+        (item) =>
+          !used.has(item) &&
+          item.size >= MIN_TEXT_SIZE &&
+          item.size <= POSTER_TEXT_SIZE &&
+          item.width <= POSTER_LINE_WIDTH &&
+          !FOOTNOTE.test(item.text),
+      ),
+    ).filter((line) => !profile.labels.test(line.text)),
+  ).filter(
+    (block) =>
+      block.lines.length > 1 &&
+      block.lines.some((line) => profile.isName(line) && line.size > MAX_TEXT_SIZE),
+  );
+  prices.forEach((price, p) => {
+    if (paired.has(p) || price.size < POSTER_PRICE_SIZE) return;
+    const middle = price.y + price.size / 2;
+    const poster = posters
+      .filter(
+        (block) =>
+          !blocks.includes(block) &&
+          block.x < price.x &&
+          block.bottom < price.y + price.size * 1.2 &&
+          block.top > price.y - price.size * 0.5,
+      )
+      .sort(
+        (a, b) =>
+          Math.abs((a.top + a.bottom) / 2 - middle) - Math.abs((b.top + b.bottom) / 2 - middle),
+      )[0];
+    if (!poster) return;
+    blocks.push(poster);
+    pairs.push({ p, b: blocks.length - 1 });
+  });
   const offers: LeafletOffer[] = [];
   const unparsed: Unparsed[] = [];
   const pricesDone = new Set<number>();

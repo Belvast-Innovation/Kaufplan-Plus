@@ -617,6 +617,7 @@ describe("Netto's validity headers", () => {
       validFrom: "2026-12-11",
       validTo: "2026-12-11",
     });
+    expect(dated("Mittwoch, 09.12.2026")?.validFrom).toBe("2026-12-09");
   });
 
   it("reads days without a leading zero", () => {
@@ -650,6 +651,81 @@ describe("Netto's validity headers", () => {
   it("ignores dates in small print", () => {
     const items = [frag(30, 700, 8.5, NAME, "Gültig von 07.12. - 12.12.26"), ...bread];
     expect(parseLeaflet([page(items)], "netto").offers[0]).not.toHaveProperty("validFrom");
+  });
+});
+
+describe("posters", () => {
+  // One product on a page: the name large at the left edge, a huge price at the right edge.
+  const poster = [
+    frag(203, 769, 16, NAME, "Dienstag, 08.12.2026"),
+    frag(26.9, 95.4, 18, NAME, "Minzdragees"),
+    frag(26.9, 76.4, 18, NAME, "extra frisch"),
+    frag(26.9, 63, 11, TEXT, "versch. Sorten"),
+    frag(26.9, 49.6, 11, TEXT, "35 Stück"),
+    frag(19.8, 49.6, 7, TEXT, "KW 50"),
+    { ...frag(419.8, 69.2, 85, NAME, "2."), width: 69.4 },
+    frag(474.3, 95.7, 49.3, NAME, "49"),
+    frag(473, 53.4, 18.2, NAME, "UVP"),
+    frag(509.7, 53.4, 18.2, NAME, "2.99"),
+    frag(444, 147, 44.8, NAME, "–16%"),
+  ];
+
+  it("reads the product of a poster", () => {
+    const result = parseLeaflet([page(poster)], "netto");
+    expect(result.unparsed).toEqual([]);
+    expect(result.offers).toHaveLength(1);
+    expect(result.offers[0]).toMatchObject({
+      name: "Minzdragees extra frisch",
+      description: "versch. Sorten",
+      unit: "35 Stück",
+      price: "2.49",
+      oldPrice: "2.99",
+      validFrom: "2026-12-08",
+    });
+  });
+
+  it("does not take the large former price of a poster for a price", () => {
+    const result = parseLeaflet([page(poster)], "netto");
+    expect(result.offers.map((o) => o.price)).toEqual(["2.49"]);
+  });
+
+  it("leaves a heading in large type alone", () => {
+    const heading = [
+      frag(18, 655, 18, NAME, "Jede Woche neu"),
+      frag(18, 636, 18, NAME, "in deinem Markt"),
+      ...poster.filter((item) => item.size > 20),
+    ];
+    // the heading is far above the price
+    const result = parseLeaflet([page(heading)], "netto");
+    expect(result.offers).toEqual([]);
+    expect(result.unparsed.map((u) => u.text)).toEqual(["2.49"]);
+  });
+
+  it("keeps ordinary prices away from large type", () => {
+    const items = [
+      frag(26.9, 95.4, 18, NAME, "Minzdragees"),
+      frag(26.9, 76.4, 18, NAME, "extra frisch"),
+      { ...frag(120, 60, 37, NAME, "2."), width: 30 },
+      frag(144, 71, 21.6, NAME, "49"),
+    ];
+    expect(parseLeaflet([page(items)], "netto").offers).toEqual([]);
+  });
+
+  it("reaches further for the larger price of a larger tile", () => {
+    const tv = [
+      { ...frag(18.4, 402.5, 9, NAME, "Fernseher 43 Zoll mit Sprachsteuerung"), width: 156 },
+      frag(18.4, 394, 7.5, TEXT, "brillantes Bild"),
+      frag(18.4, 385.5, 7.5, TEXT, "rahmenloses Design"),
+      { ...frag(414.7, 390, 56.6, NAME, "229."), width: 102 },
+      frag(505.5, 407, 32.8, NAME, "99"),
+    ];
+    const result = parseLeaflet([page(tv)], "netto");
+    expect(result.offers.map((o) => [o.name, o.price])).toEqual([
+      ["Fernseher 43 Zoll mit Sprachsteuerung", "229.99"],
+    ]);
+    // a price of ordinary size at the same place is too far away
+    const small = tv.map((item) => (item.size > 20 ? { ...item, size: item.size * 0.65 } : item));
+    expect(parseLeaflet([page(small)], "netto").offers).toEqual([]);
   });
 });
 
