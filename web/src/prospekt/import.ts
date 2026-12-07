@@ -6,7 +6,7 @@
 import type { IsoDate } from "../data";
 import { isExpired, toLeaflet, type ImportedLeaflet } from "./leaflet";
 import { detectRetailer, parseLeaflet } from "./parse";
-import { choosePictures } from "./pictures";
+import { choosePictures, lookalikes } from "./pictures";
 import { openLeaflet, ReadError, type ReadOptions } from "./read";
 
 /** Leaflets are 40 to 100 MB at Christmas; more than this is not a leaflet. */
@@ -57,6 +57,7 @@ export const importLeaflet: ImportFile = async (file, today, options = {}) => {
     if (isExpired(leaflet, today)) throw new ImportError("expired", leaflet.validTo);
     // The pictures come last: an import that fails before does not wait for them.
     const { onPictures, signal } = options;
+    await opened.identify(lookalikes(opened.images), { ...(signal && { signal }) });
     const drawn = await opened.draw(choosePictures(opened.images, leaflet.offers), {
       ...(onPictures && { onProgress: onPictures }),
       ...(signal && { signal }),

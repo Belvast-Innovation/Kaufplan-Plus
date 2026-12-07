@@ -17,6 +17,7 @@ import {
   canvasTransform,
   isPicture,
   pictureSize,
+  type Area,
   type PageImages,
   type Picture,
   type PlacedImage,
@@ -51,6 +52,14 @@ export interface OpenLeaflet {
   pages: LeafletPage[];
   /** Where every page draws its images. */
   images: PageImages[];
+  /**
+   * Looks at the given images and notes on each what it looks like (`print`): two images of one
+   * size are the same seal, or two products.
+   */
+  identify(
+    images: readonly { page: number; index: number }[],
+    options?: ReadOptions,
+  ): Promise<void>;
   /** Small JPEGs of the pictures, as data URLs by the offer's index; what fails is left out. */
   draw(pictures: readonly Picture[], options?: ReadOptions): Promise<Map<number, string>>;
   close(): Promise<void>;
@@ -207,28 +216,78 @@ function drawable(object: unknown): Drawable | null {
 const JPEG_QUALITY = 0.8;
 const MIN_INK = 0.04; // less of the picture than this is not white: nothing to see
 const MAX_BLACK = 0.35; // more of it than this is pure black: a mask, not a photograph
+const THIN = 0.18; // less ink than this is a string of lights or a snowflake
+const PAPER = 252; // the canvas's own white
+const FRAMED = 0.9; // so much of the picture's edge is not white: a photograph, not a cut-out
 
-/** False for a picture that came out empty, or as the black plate of a cut-out. */
-function showsSomething(context: CanvasRenderingContext2D, width: number, height: number): boolean {
+/**
+ * What a drawn picture looks like: a product is cut out, with white around it; a photograph
+ * fills its rectangle; a decoration is mostly white. Undefined for a picture that came out
+ * empty, or as the black plate of a cut-out.
+ */
+type Look = "cut-out" | "photograph" | "thin";
+
+function lookOf(
+  context: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+): Look | undefined {
   context.setTransform(1, 0, 0, 1, 0, 0);
   const { data } = context.getImageData(0, 0, width, height);
   let ink = 0;
   let black = 0;
-  for (let i = 0; i < data.length; i += 4) {
-    const [r = 0, g = 0, b = 0] = [data[i], data[i + 1], data[i + 2]];
-    if (r < 245 || g < 245 || b < 245) ink++;
-    if (r <= 8 && g <= 8 && b <= 8) black++;
+  let edge = 0;
+  let edgeInk = 0;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const i = (y * width + x) * 4;
+      const [r = 0, g = 0, b = 0] = [data[i], data[i + 1], data[i + 2]];
+      const inked = r < 245 || g < 245 || b < 245;
+      if (inked) ink++;
+      if (r <= 8 && g <= 8 && b <= 8) black++;
+      if (x === 0 || y === 0 || x === width - 1 || y === height - 1) {
+        edge++;
+        // Around a cut-out the canvas is left as it was; a pale wall in a photograph is not.
+        if (r < PAPER || g < PAPER || b < PAPER) edgeInk++;
+      }
+    }
   }
   const pixels = width * height;
-  return ink >= pixels * MIN_INK && black <= pixels * MAX_BLACK;
+  if (ink < pixels * MIN_INK || black > pixels * MAX_BLACK) return undefined;
+  if (edgeInk >= edge * FRAMED) return "photograph";
+  return ink < pixels * THIN ? "thin" : "cut-out";
+}
+
+const PRINT_SIDE = 8;
+
+/** A few coarse pixels of the image: the same for the same image, whatever its name. */
+async function printOf(page: PDFPageProxy, id: string): Promise<string | undefined> {
+  const found = drawable(await imageObject(page, id));
+  if (!found) return undefined;
+  const canvas = document.createElement("canvas");
+  canvas.width = PRINT_SIDE;
+  canvas.height = PRINT_SIDE;
+  const context = canvas.getContext("2d");
+  if (!context) return undefined;
+  context.fillStyle = "#ffffff";
+  context.fillRect(0, 0, PRINT_SIDE, PRINT_SIDE);
+  context.drawImage(found.source, 0, 0, PRINT_SIDE, PRINT_SIDE);
+  const { data } = context.getImageData(0, 0, PRINT_SIDE, PRINT_SIDE);
+  let print = "";
+  for (let i = 0; i < data.length; i += 4) {
+    // Sixteen steps a colour: the same file decodes to the same pixels.
+    for (const value of [data[i], data[i + 1], data[i + 2]])
+      print += ((value ?? 0) >> 4).toString(16);
+  }
+  return print;
 }
 
 /** One picture as a JPEG on white, from the image objects of its page. */
-async function drawPicture(
+async function drawArea(
   page: PDFPageProxy,
-  picture: Picture,
+  picture: Area,
   ids: readonly string[],
-): Promise<string | undefined> {
+): Promise<{ url: string; look: Look } | undefined> {
   const { width, height, scale } = pictureSize(picture);
   const canvas = document.createElement("canvas");
   canvas.width = width;
@@ -249,9 +308,29 @@ async function drawPicture(
     context.drawImage(found.source, 0, 0);
     drawn++;
   }
-  if (drawn === 0 || !showsSomething(context, width, height)) return undefined;
+  const look = drawn === 0 ? undefined : lookOf(context, width, height);
+  if (!look) return undefined;
   const url = canvas.toDataURL("image/jpeg", JPEG_QUALITY);
-  return isPicture(url) ? url : undefined;
+  return isPicture(url) ? { url, look } : undefined;
+}
+
+/** The picture of an offer: the first of its choices that shows a product, else the first. */
+async function drawPicture(
+  page: PDFPageProxy,
+  picture: Picture,
+  ids: readonly string[],
+): Promise<string | undefined> {
+  // Without a cut-out, the first: with the photograph it lies on, where that is a choice.
+  let fallback: { url: string; images: readonly PlacedImage[] } | undefined;
+  for (const area of [picture, ...(picture.others ?? [])]) {
+    const drawn = await drawArea(page, area, ids);
+    if (drawn?.look === "cut-out") return drawn.url;
+    const kept = fallback;
+    if (drawn && (!kept || kept.images.every((image) => area.images.includes(image)))) {
+      fallback = { url: drawn.url, images: area.images };
+    }
+  }
+  return fallback?.url;
 }
 
 /** Opens a leaflet file and reads the text and the image places of every page. */
@@ -308,30 +387,58 @@ export async function openLeaflet(
       pages.push({ page: n, items });
       page.cleanup();
     }
+    /** Reads the given pages again, with their images: those were let go with the page. */
+    const again = async (
+      numbers: readonly number[],
+      options: ReadOptions,
+      work: (n: number, page: PDFPageProxy, ids: readonly string[]) => Promise<void>,
+    ): Promise<void> => {
+      const sorted = [...new Set(numbers)].sort((a, b) => a - b);
+      for (const [index, n] of sorted.entries()) {
+        if (options.signal?.aborted) throw new ReadError("cancelled");
+        options.onProgress?.(index + 1, sorted.length);
+        try {
+          const page = await doc.getPage(n);
+          const commands = await page.getOperatorList();
+          const ids = placedImages(commands.fnArray, commands.argsArray).map((i) => i.id);
+          await work(n, page, ids);
+          page.cleanup();
+        } catch {
+          // A page that cannot be drawn costs its pictures, not the import.
+        }
+      }
+    };
     return {
       pages,
       images,
+      async identify(doubts, options = {}) {
+        await again(
+          doubts.map((doubt) => doubt.page),
+          options,
+          async (n, page, ids) => {
+            for (const doubt of doubts) {
+              const image = images[n - 1]?.images[doubt.index];
+              const id = ids[doubt.index];
+              if (doubt.page !== n || !image || id === undefined) continue;
+              const print = await printOf(page, id);
+              if (print !== undefined) image.print = print;
+            }
+          },
+        );
+      },
       async draw(pictures, options = {}) {
         const drawn = new Map<number, string>();
-        const numbers = [...new Set(pictures.map((picture) => picture.page))].sort((a, b) => a - b);
-        for (const [index, n] of numbers.entries()) {
-          if (options.signal?.aborted) throw new ReadError("cancelled");
-          options.onProgress?.(index + 1, numbers.length);
-          try {
-            const page = await doc.getPage(n);
-            // The images were let go with the page: they are decoded again.
-            const commands = await page.getOperatorList();
-            const ids = placedImages(commands.fnArray, commands.argsArray).map((i) => i.id);
+        await again(
+          pictures.map((picture) => picture.page),
+          options,
+          async (n, page, ids) => {
             for (const picture of pictures) {
               if (picture.page !== n) continue;
               const url = await drawPicture(page, picture, ids);
               if (url) drawn.set(picture.offer, url);
             }
-            page.cleanup();
-          } catch {
-            // A page that cannot be drawn costs its pictures, not the import.
-          }
-        }
+          },
+        );
         return drawn;
       },
       close: () => task.destroy(),

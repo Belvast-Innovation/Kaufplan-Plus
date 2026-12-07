@@ -6,6 +6,7 @@ import {
   canvasTransform,
   choosePictures,
   isPicture,
+  lookalikes,
   pictureSize,
   PICTURE_SIDE,
   type PageImages,
@@ -65,7 +66,7 @@ describe("choosePictures", () => {
   });
 
   it("leaves out icons, backgrounds and what stands far from any text", () => {
-    const offers = [offer("Quux Kekse", 50, 100)];
+    const offers = [offer("Quux Kekse", 50, 100), offer("Xyzzy Saft", 450, 700)];
     const pictures = choosePictures(
       [
         page([
@@ -79,12 +80,70 @@ describe("choosePictures", () => {
     expect(pictures).toEqual([]);
   });
 
+  it("takes the photograph of a page with one offer, however large", () => {
+    const [picture] = choosePictures(
+      [page([image(0, 0, 600, 500)])],
+      [offer("Quux Kiwi", 50, 100)],
+    );
+    expect(picture).toMatchObject({ offer: 0, x1: 600, y1: 500 });
+  });
+
+  it("takes no small image from far: a logo, not a product", () => {
+    const offers = [offer("Quux Kekse", 50, 100)];
+    const logo = choosePictures([page([image(50, 190, 90, 230)])], offers);
+    const packet = choosePictures([page([image(50, 190, 150, 300)])], offers);
+    expect(logo).toEqual([]);
+    expect(packet).toHaveLength(1);
+  });
+
   it("takes no image that stands between two offers or behind both", () => {
     const offers = [offer("Quux Kekse", 50, 100), offer("Xyzzy Saft", 160, 100)];
     const between = choosePictures([page([image(120, 150, 200, 240)])], offers);
     const behind = choosePictures([page([image(40, 90, 270, 150)])], offers);
     expect(between).toEqual([]);
     expect(behind).toEqual([]);
+  });
+
+  it("gives a photograph to the text at its foot, not to the one above it reaches under", () => {
+    // The photograph of the lower offer reaches up behind most of the upper offer's text.
+    const offers = [
+      offer("Quux Birnen", 50, 100, 250, 40),
+      offer("Xyzzy Pomelo", 50, 300, 250, 40),
+    ];
+    const pictures = choosePictures([page([image(40, 90, 310, 335)])], offers);
+    expect(pictures.map((p) => p.offer)).toEqual([0]);
+  });
+
+  it("gives what stands between two offers to the one that has no picture yet", () => {
+    const offers = [offer("Quux Kekse", 50, 100), offer("Xyzzy Saft", 160, 100)];
+    const pictures = choosePictures(
+      [page([image(50, 150, 110, 240), image(120, 150, 200, 240)])],
+      offers,
+    );
+    expect(pictures.map((p) => [p.offer, p.x0])).toEqual([
+      [0, 50],
+      [1, 120],
+    ]);
+  });
+
+  it("gives the sizes of an offer its picture, but not two offers of one name", () => {
+    const sized = [
+      offer("Quux Topf", 50, 100),
+      offer("Quux Topf: 16 cm", 50, 80, 60, 6),
+      offer("Quux Topf: 20 cm", 50, 70, 60, 6),
+    ];
+    expect(choosePictures([page([image(50, 145, 150, 260)])], sized).map((p) => p.offer)).toEqual([
+      0, 1, 2,
+    ]);
+    const twins = [offer("Quux Sekt", 50, 100), offer("Quux Sekt", 350, 100)];
+    const pictures = choosePictures(
+      [page([image(50, 145, 150, 260), image(350, 145, 450, 260)])],
+      twins,
+    );
+    expect(pictures.map((p) => [p.offer, p.x0])).toEqual([
+      [0, 50],
+      [1, 350],
+    ]);
   });
 
   it("prefers the image at the text to a larger one beside it", () => {
@@ -126,20 +185,98 @@ describe("choosePictures", () => {
     expect(pictures[0]).toMatchObject({ offer: 0, x0: 50, x1: 150 });
   });
 
-  it("drops an image the leaflet uses on several pages", () => {
-    const offers = [offer("Quux Kekse", 50, 100), { ...offer("Xyzzy Saft", 50, 100), page: 2 }];
-    const mascot = image(50, 145, 150, 260);
-    const pictures = choosePictures([page([mascot], 1), page([{ ...mascot }], 2)], offers);
-    expect(pictures).toEqual([]);
-    const named = choosePictures([page([{ ...image(50, 145, 150, 260), shared: true }])], offers);
-    expect(named).toEqual([]);
+  it("takes the bottles of a crate, drawn from one image, as one picture", () => {
+    const offers = [offer("Quux Wasser", 200, 100, 60, 130), offer("Xyzzy Saft", 450, 600)];
+    const bottle = image(20, 100, 70, 250, { object: "img_bottle" });
+    const at = (x: number): PlacedImage => ({
+      ...bottle,
+      x0: x,
+      x1: x + 50,
+      matrix: [50, 0, 0, 150, x, 100],
+    });
+    const [picture] = choosePictures([page([at(20), at(65), at(110)])], offers);
+    expect(picture).toMatchObject({ offer: 0, x0: 20, x1: 160 });
+    expect(picture?.images).toHaveLength(3);
   });
 
-  it("draws no shared image that lies on a picture", () => {
+  it("drops a seal the leaflet shows at several offers, keeps a product shown on two pages", () => {
+    const offers = [offer("Quux Kekse", 50, 100), { ...offer("Xyzzy Saft", 50, 100), page: 2 }];
+    const drawn = { ...image(50, 145, 150, 260), shared: true };
+    const mascot = (): PlacedImage => ({ ...drawn });
+    expect(choosePictures([page([mascot()], 1), page([mascot()], 2)], offers)).toEqual([]);
+    const again = [offer("Quux Kekse", 50, 100), { ...offer("Quux Kekse", 50, 100), page: 2 }];
+    expect(choosePictures([page([mascot()], 1), page([mascot()], 2)], again)).toHaveLength(2);
+  });
+
+  it("tells a seal from two products of one size by their looks", () => {
+    const offers = [offer("Quux Kekse", 50, 100), { ...offer("Xyzzy Saft", 50, 100), page: 2 }];
+    const size = { pixelWidth: 200, pixelHeight: 230 };
+    const pages = (first: string, second: string): PageImages[] => [
+      page([image(50, 145, 150, 260, { ...size, print: first })], 1),
+      page([image(50, 145, 150, 260, { ...size, print: second })], 2),
+    ];
+    expect(lookalikes(pages("", ""))).toEqual([
+      { page: 1, index: 0 },
+      { page: 2, index: 0 },
+    ]);
+    expect(choosePictures(pages("aa", "aa"), offers)).toEqual([]);
+    expect(choosePictures(pages("aa", "bb"), offers)).toHaveLength(2);
+    // Not looked at, they count as two images.
+    expect(lookalikes([page([image(50, 145, 150, 260)])])).toEqual([]);
+  });
+
+  it("draws no frame of the leaflet that lies on a picture", () => {
     const product = image(50, 145, 150, 260);
     const frame = { ...product, object: "g_frame", shared: true, pixelWidth: 999 };
-    const [picture] = choosePictures([page([frame, product])], [offer("Quux Kekse", 50, 100)]);
-    expect(picture?.images.map((i) => i.object)).toEqual([product.object]);
+    const offers = [1, 2, 3].map((n) => ({ ...offer("Quux Kekse", 50, 100), page: n }));
+    const pictures = choosePictures(
+      [1, 2, 3].map((n) => page([frame, { ...product }], n)),
+      offers,
+    );
+    expect(pictures).toHaveLength(3);
+    expect(pictures[0]?.images.map((i) => i.object)).toEqual([product.object]);
+  });
+
+  it("offers the product without the photograph behind it, and what else is near", () => {
+    const offers = [offer("Quux Reiniger", 50, 100), offer("Xyzzy Saft", 450, 600)];
+    const scene = image(40, 140, 150, 300);
+    const product = image(60, 150, 140, 250);
+    const aside = image(160, 100, 215, 160);
+    const [picture] = choosePictures([page([scene, product, aside])], offers);
+    expect(picture?.images.map((i) => i.index)).toEqual([1]);
+    expect(picture?.others?.map((other) => other.images.map((i) => i.index))).toEqual([
+      [0, 1],
+      [2],
+    ]);
+    // Paper under a roast is drawn first and lies in it: no product on a backdrop.
+    const [roast] = choosePictures([page([product, scene])], offers);
+    expect(roast?.images.map((i) => i.index)).toEqual([0, 1]);
+    expect(roast?.others).toBeUndefined();
+  });
+
+  it("prefers an upright image to one strewn at an angle, and takes that one not along", () => {
+    const offers = [offer("Quux Wein", 50, 100), offer("Xyzzy Saft", 450, 600)];
+    // The ornament overlaps the text; the bottle stands above it and touches the ornament.
+    const ornament = image(100, 120, 170, 190, { matrix: [50, -50, 50, 50, 100, 155] });
+    const bottle = image(60, 150, 100, 280);
+    const [picture] = choosePictures([page([ornament, bottle])], offers);
+    expect(picture?.images.map((i) => i.index)).toEqual([1]);
+    // A sausage at an angle lies on its paper: both are the picture.
+    const paper = image(50, 145, 170, 260);
+    const sausage = image(70, 160, 190, 240, { matrix: [60, -50, 50, 60, 70, 200] });
+    const [wrapped] = choosePictures([page([paper, sausage])], offers);
+    expect(wrapped?.images.map((i) => i.index)).toEqual([0, 1]);
+    // Alone, what is drawn at an angle is the picture: fruit is laid out like that.
+    expect(choosePictures([page([ornament])], offers)).toHaveLength(1);
+  });
+
+  it("takes the packet before the photograph of a page with one offer", () => {
+    const packet = image(50, 150, 140, 300);
+    // The photograph beside it reaches under the text.
+    const room = image(145, 0, 600, 400);
+    const [picture] = choosePictures([page([room, packet])], [offer("Quux Kaffee", 50, 100)]);
+    expect(picture?.images.map((i) => i.index)).toEqual([1]);
+    expect(picture?.others?.map((other) => other.images.map((i) => i.index))).toEqual([[0]]);
   });
 
   it("clips a picture to the page", () => {
