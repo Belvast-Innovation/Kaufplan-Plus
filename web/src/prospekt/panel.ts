@@ -94,7 +94,7 @@ function offerRow(offer: LeafletOffer): HTMLLIElement {
   );
 }
 
-type Reading = { page: number; pages: number; abort: AbortController } | null;
+type Reading = { page: number; pages: number; pictures: boolean; abort: AbortController } | null;
 
 export function mountLeafletPanel(root: HTMLElement, options: PanelOptions): LeafletPanel {
   let retailer: Retailer = "rewe";
@@ -161,7 +161,7 @@ export function mountLeafletPanel(root: HTMLElement, options: PanelOptions): Lea
 
   async function run(file: File): Promise<void> {
     const abort = new AbortController();
-    reading = { page: 0, pages: 0, abort };
+    reading = { page: 0, pages: 0, pictures: false, abort };
     failure = "";
     render();
     try {
@@ -172,6 +172,13 @@ export function mountLeafletPanel(root: HTMLElement, options: PanelOptions): Lea
           if (!reading) return;
           reading.page = page;
           reading.pages = pages;
+          renderProgress();
+        },
+        onPictures: (page, pages) => {
+          if (!reading) return;
+          reading.page = page;
+          reading.pages = pages;
+          reading.pictures = true;
           renderProgress();
         },
       });
@@ -230,7 +237,9 @@ export function mountLeafletPanel(root: HTMLElement, options: PanelOptions): Lea
     if (reading.pages) {
       progress.max = reading.pages;
       progress.value = reading.page;
-      progressText.textContent = `Seite ${String(reading.page)} von ${String(reading.pages)} wird gelesen …`;
+      progressText.textContent = reading.pictures
+        ? `Bilder werden übernommen, Seite ${String(reading.page)} von ${String(reading.pages)} …`
+        : `Seite ${String(reading.page)} von ${String(reading.pages)} wird gelesen …`;
     } else {
       progress.removeAttribute("value");
       progressText.textContent = "Die Datei wird geöffnet …";

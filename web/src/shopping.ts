@@ -199,7 +199,15 @@ export function loadList(storage: Reader | null): ShoppingList {
 /** False when the list could not be stored; it then lasts until the page is closed. */
 export function saveList(storage: Writer | null, list: ShoppingList): boolean {
   try {
-    storage?.setItem(STORAGE_KEY, JSON.stringify(list));
+    // Pictures from an imported leaflet stay with the leaflet: they would fill the storage.
+    const json = JSON.stringify(list, (key, value: unknown) =>
+      (key === "thumbnail" || key === "thumbnail2x") &&
+      typeof value === "string" &&
+      value.startsWith("data:")
+        ? undefined
+        : value,
+    );
+    storage?.setItem(STORAGE_KEY, json);
     return storage !== null;
   } catch {
     return false;

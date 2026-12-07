@@ -321,6 +321,18 @@ export function mountShopping(root: HTMLElement, ctx: ShoppingContext): Shopping
         const read = leafletOffers(leaflet);
         leaflets.set(retailer, { offers: read, byKey: new Map(read.map((o) => [o.key, o])) });
       }
+      // The list is stored without the leaflets' pictures: its entries get them back here.
+      let next = list;
+      for (const item of list.items) {
+        const { offer } = item;
+        const retailer = offer?.leaflet?.retailer;
+        if (!offer || !retailer) continue;
+        const thumbnail = leaflets.get(retailer)?.byKey.get(offer.key)?.thumbnail;
+        if (thumbnail && offer.thumbnail !== thumbnail) {
+          next = refreshOffer(next, item.id, { ...offer, thumbnail });
+        }
+      }
+      list = next;
       render();
     },
   });

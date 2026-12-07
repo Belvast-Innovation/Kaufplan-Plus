@@ -6,7 +6,8 @@
 import type { IsoDate } from "../data";
 import { isExpired, toLeaflet, type ImportedLeaflet } from "./leaflet";
 import { detectRetailer, parseLeaflet } from "./parse";
-import { ReadError, readLeaflet, type ReadOptions } from "./read";
+import { choosePictures } from "./pictures";
+import { openLeaflet, ReadError, type ReadOptions } from "./read";
 
 /** Leaflets are 40 to 100 MB at Christmas; more than this is not a leaflet. */
 export const MAX_FILE_BYTES = 250 * 1024 * 1024;
@@ -40,18 +41,35 @@ export type ImportFile = (
 
 export const importLeaflet: ImportFile = async (file, today, options = {}) => {
   if (file.size > MAX_FILE_BYTES) throw new ImportError("too-large");
-  let pages;
+  let opened;
   try {
-    pages = await readLeaflet(await file.arrayBuffer(), options);
+    opened = await openLeaflet(await file.arrayBuffer(), options);
   } catch (error) {
     if (error instanceof ReadError) throw new ImportError(error.reason);
     throw error;
   }
-  const retailer = detectRetailer(pages);
-  if (!retailer) throw new ImportError("unknown-leaflet");
-  const result = parseLeaflet(pages, retailer);
-  if (result.offers.length === 0) throw new ImportError("no-offers");
-  const leaflet = toLeaflet(result, file.name, today);
-  if (isExpired(leaflet, today)) throw new ImportError("expired", leaflet.validTo);
-  return leaflet;
+  try {
+    const retailer = detectRetailer(opened.pages);
+    if (!retailer) throw new ImportError("unknown-leaflet");
+    const result = parseLeaflet(opened.pages, retailer);
+    if (result.offers.length === 0) throw new ImportError("no-offers");
+    const leaflet = toLeaflet(result, file.name, today);
+    if (isExpired(leaflet, today)) throw new ImportError("expired", leaflet.validTo);
+    // The pictures come last: an import that fails before does not wait for them.
+    const { onPictures, signal } = options;
+    const drawn = await opened.draw(choosePictures(opened.images, leaflet.offers), {
+      ...(onPictures && { onProgress: onPictures }),
+      ...(signal && { signal }),
+    });
+    for (const [index, picture] of drawn) {
+      const offer = leaflet.offers[index];
+      if (offer) offer.picture = picture;
+    }
+    return leaflet;
+  } catch (error) {
+    if (error instanceof ReadError) throw new ImportError(error.reason);
+    throw error;
+  } finally {
+    await opened.close();
+  }
 };

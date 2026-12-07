@@ -76,6 +76,8 @@ export interface LeafletOffer {
   permanent?: true;
   /** Text and price together, in page coordinates. */
   box: Box;
+  /** The product's picture from the leaflet, small, as a JPEG data URL. Added by the import. */
+  picture?: string;
 }
 
 export interface Unparsed {

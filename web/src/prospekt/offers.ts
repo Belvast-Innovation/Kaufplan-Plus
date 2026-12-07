@@ -83,6 +83,7 @@ export function leafletOffers(leaflet: ImportedLeaflet): Offer[] {
     if (read.description) offer.description = read.description;
     if (read.oldPrice) offer.oldPrice = read.oldPrice;
     if (read.unit) offer.unit = read.unit;
+    if (read.picture) offer.thumbnail = read.picture;
     if (read.basePrice) offer.basePrice = basePriceText(read.basePrice);
     const department =
       read.section !== undefined && BAKERY.test(read.section)

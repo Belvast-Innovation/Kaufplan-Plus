@@ -20,7 +20,14 @@ import {
 } from "../shopping";
 import { formatPrice } from "./cards";
 import { sectionIcon } from "./deals";
-import { comparisonPrice, lateStart, packText, salesText, tilePicture } from "./tile";
+import {
+  comparisonPrice,
+  lateStart,
+  packText,
+  pictureElement,
+  salesText,
+  tilePicture,
+} from "./tile";
 
 export { comparisonPrice, lateStart, packText, salesText };
 
@@ -126,18 +133,20 @@ function picture(offer: Offer, size: number, className: string, eager = false): 
   if (!thumbnail) {
     return h("span", { class: `${className} ${className}--empty` }, icon("grocery"));
   }
-  return h("img", {
-    class: className,
+  return pictureElement(
+    {
+      class: className,
+      alt: "",
+      width: String(size),
+      height: String(size),
+      loading: eager ? "eager" : "lazy",
+      decoding: "async",
+      referrerpolicy: "no-referrer",
+    },
     // The sheet is printed larger than the tiles on screen: always the 322 px picture there.
-    src: eager ? (thumbnail2x ?? thumbnail) : thumbnail,
-    ...(!eager && thumbnail2x && { srcset: `${thumbnail} 1x, ${thumbnail2x} 2x` }),
-    alt: "",
-    width: String(size),
-    height: String(size),
-    loading: eager ? "eager" : "lazy",
-    decoding: "async",
-    referrerpolicy: "no-referrer",
-  });
+    eager ? (thumbnail2x ?? thumbnail) : thumbnail,
+    !eager && thumbnail2x ? { srcset: `${thumbnail} 1x, ${thumbnail2x} 2x` } : {},
+  );
 }
 
 /**

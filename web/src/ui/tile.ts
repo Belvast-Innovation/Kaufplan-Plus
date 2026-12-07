@@ -3,6 +3,7 @@
  * "Extra-Angebote" tab. Pure apart from `tilePicture`.
  */
 
+import { isPicture } from "../prospekt/pictures";
 import type { IsoDate } from "../data";
 import { formatDay, mondayOf, weekdayShort } from "../dates";
 import { h } from "../dom";
@@ -51,6 +52,21 @@ export function packText(offer: { unit?: string }): string | null {
 const TILE_SIZES =
   "(min-width: 1100px) 220px, (min-width: 840px) 25vw, (min-width: 600px) 33vw, 50vw";
 
+/**
+ * An `img` for a picture. One read from a leaflet is data, not an address, and `h` takes no such
+ * `src`: it is checked to be a JPEG and set here.
+ */
+export function pictureElement(
+  attrs: Record<string, string>,
+  src: string,
+  more: Record<string, string> = {},
+): HTMLImageElement {
+  const own: boolean = isPicture(src);
+  const image = h("img", { ...attrs, ...(!own && { src, ...more }) });
+  if (own) image.src = src;
+  return image;
+}
+
 /** The square picture of a tile: 150 px or 322 px wide, whichever the tile needs. */
 export function tilePicture(
   offer: { thumbnail?: string; thumbnail2x?: string },
@@ -60,15 +76,17 @@ export function tilePicture(
   if (!thumbnail) {
     return h("span", { class: "zoffer__thumb zoffer__thumb--empty" }, icon(placeholder));
   }
-  return h("img", {
-    class: "zoffer__thumb",
-    src: thumbnail,
-    ...(thumbnail2x && { srcset: `${thumbnail} 150w, ${thumbnail2x} 322w`, sizes: TILE_SIZES }),
-    alt: "",
-    width: "322",
-    height: "322",
-    loading: "lazy",
-    decoding: "async",
-    referrerpolicy: "no-referrer",
-  });
+  return pictureElement(
+    {
+      class: "zoffer__thumb",
+      alt: "",
+      width: "322",
+      height: "322",
+      loading: "lazy",
+      decoding: "async",
+      referrerpolicy: "no-referrer",
+    },
+    thumbnail,
+    thumbnail2x ? { srcset: `${thumbnail} 150w, ${thumbnail2x} 322w`, sizes: TILE_SIZES } : {},
+  );
 }
