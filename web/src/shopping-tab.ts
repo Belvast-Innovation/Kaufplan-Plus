@@ -66,6 +66,10 @@ import {
   type Trip,
 } from "./shopping";
 import { loadPdfImages } from "./export/jpeg";
+import { browserRecords } from "./prospekt/idb";
+import { RETAILER_NAMES } from "./prospekt/leaflet";
+import { mountLeafletPanel } from "./prospekt/panel";
+import { RETAILERS, type Retailer } from "./prospekt/parse";
 import { sheetPageCount, sheetPdf, sheetPictures, type SheetOptions } from "./export/sheet";
 import { setupSelect, type SelectOption } from "./ui/select";
 import {
@@ -96,6 +100,8 @@ export interface ShoppingTab {
 const PAGE_SIZE = 48;
 const STORE_CHOICES = 6;
 type View = "angebote" | "zettel";
+/** Whose offers the offer view shows: Kaufland's from the site's data, or an imported leaflet's. */
+type Source = "kaufland" | Retailer;
 
 const SORT_LABELS: Record<OfferSort, string> = { rabatt: "Rabatt", preis: "Preis", name: "Name" };
 const LAYOUT_LABELS: Record<Layout, string> = { kacheln: "Kacheln", liste: "Liste" };
@@ -233,6 +239,7 @@ export function mountShopping(root: HTMLElement, ctx: ShoppingContext): Shopping
   let offersFor: string | null = null;
   let byKey: Map<string, Offer> | null = null;
   let view: View = list.items.length ? "zettel" : "angebote";
+  let source: Source = "kaufland";
   let choosing = list.store === null;
   let shown = PAGE_SIZE;
   let confirmClear = false;
@@ -283,6 +290,21 @@ export function mountShopping(root: HTMLElement, ctx: ShoppingContext): Shopping
     render();
   });
   viewSwitch.field.classList.add("zviews");
+  const sourceSwitch = segmented<Source>("Händler", "zettel-source", (value) => {
+    source = value;
+    render();
+  });
+  sourceSwitch.field.classList.add("zviews");
+  const leafletRoot = h("div", { class: "zview" });
+  const leafletPanel = mountLeafletPanel(leafletRoot, {
+    records: browserRecords(),
+    today,
+    importer: async () => (await import("./prospekt/import")).importLeaflet,
+    onRetailer: (retailer) => {
+      source = retailer;
+      render();
+    },
+  });
 
   // ---------- Offers ----------
   const searchInput = h("input", {
@@ -475,10 +497,12 @@ export function mountShopping(root: HTMLElement, ctx: ShoppingContext): Shopping
   replaceChildren(
     root,
     h("h2", { class: "visually-hidden" }, "Einkaufszettel"),
-    storeCard,
     missing.box,
     viewSwitch.field,
+    sourceSwitch.field,
+    storeCard,
     offersView,
+    leafletRoot,
     listView,
   );
 
@@ -905,10 +929,24 @@ export function mountShopping(root: HTMLElement, ctx: ShoppingContext): Shopping
 
   function render(): void {
     renderViewSwitch();
+    const leaflet = view === "angebote" && source !== "kaufland" ? source : null;
+    sourceSwitch.field.hidden = view !== "angebote";
+    sourceSwitch.set(
+      [
+        { value: "kaufland", label: "Kaufland" },
+        ...RETAILERS.map((retailer) => ({ value: retailer, label: RETAILER_NAMES[retailer] })),
+      ],
+      source,
+    );
+    // The store and its offers are Kaufland's; a leaflet is imported without either.
+    storeCard.hidden = leaflet !== null;
+    missing.box.hidden = index !== null || leaflet !== null;
     renderStore();
-    offersView.hidden = view !== "angebote";
+    offersView.hidden = view !== "angebote" || leaflet !== null || index === null;
+    leafletRoot.hidden = leaflet === null;
     listView.hidden = view !== "zettel";
-    if (view === "angebote") renderOffers();
+    if (leaflet) leafletPanel.show(leaflet);
+    else if (view === "angebote") renderOffers();
     else renderList();
     renderPrint();
   }
@@ -951,12 +989,10 @@ export function mountShopping(root: HTMLElement, ctx: ShoppingContext): Shopping
       index = null;
     }
     if (!index) {
-      missing.box.hidden = false;
       missing.text.textContent =
         "Die Angebote der Filialen liegen noch nicht vor. Eigene Einträge und ein gespeicherter Zettel lassen sich trotzdem bearbeiten und drucken.";
       view = "zettel";
       choosing = false;
-      viewSwitch.field.hidden = true;
       render();
       return;
     }

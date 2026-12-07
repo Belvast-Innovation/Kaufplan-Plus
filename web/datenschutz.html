@@ -41,7 +41,8 @@
           <li>
             Es gibt keine Benutzerkonten, keine Cookies, keine Analyse- oder Tracking-Dienste und
             keine Werbung. Es werden keine externen Schriftarten geladen. Im Browser gespeichert
-            wird nur der Einkaufszettel, wenn Sie ihn benutzen; er verlässt Ihren Browser nicht.
+            werden nur der Einkaufszettel und von Ihnen importierte Prospekte, wenn Sie diese
+            Funktionen benutzen; beides verlässt Ihren Browser nicht.
           </li>
           <li>
             Die Suche (Postleitzahl, Standort, Umkreis) wird vollständig in Ihrem Browser
@@ -194,6 +195,15 @@
           Ihrem Browser; sie werden weder an mich noch an GitHub oder Dritte übertragen und nicht
           mit anderen Geräten abgeglichen. Auch das PDF zum Drucken wird vollständig in Ihrem
           Browser erstellt; dafür werden nur die Produktbilder erneut geladen (siehe Abschnitt 4).
+        </p>
+        <p>
+          Wenn Sie dort den Prospekt eines anderen Händlers importieren, wird die von Ihnen gewählte
+          PDF-Datei ausschließlich in Ihrem Browser gelesen; sie wird nicht hochgeladen. Gespeichert
+          werden in der Datenbank Ihres Browsers (<code>IndexedDB</code>) nur die daraus gelesenen
+          Angebote, ihr Gültigkeitszeitraum, der Tag des Imports und, soweit der Dateiname sie
+          nennt, die Nummer des Marktes, nicht die Datei selbst. Auch diese Daten bleiben in Ihrem
+          Browser. Sie werden gelöscht, sobald Sie den Einkaufszettel nach dem letzten
+          Gültigkeitstag des Prospekts öffnen, oder vorher mit „Entfernen“.
         </p>
         <p>
           Ohne Nutzung des Einkaufszettels wird nichts gespeichert. Sie löschen die Daten mit

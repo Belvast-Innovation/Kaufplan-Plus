@@ -572,6 +572,9 @@ release shows its build time instead ("Build: …").
 - Map tiles: © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors.
 - Icons: [Material Symbols](https://github.com/google/material-design-icons) by Google,
   [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0).
+- Reading leaflet PDFs: [PDF.js](https://github.com/mozilla/pdf.js) by Mozilla,
+  [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0). Loaded only when a leaflet
+  is imported.
 
 ## Origin
 
