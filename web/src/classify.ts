@@ -257,6 +257,131 @@ export function guessDepartment(
   return id ? DEPARTMENTS[id] : brands?.get(brandKey(offer.title));
 }
 
+// ---------- Offers read from a leaflet ----------
+
+/**
+ * Leaflets print brand and product as one name and describe non-food articles in bullet points,
+ * not in Kaufland's "> …" form: without these rules a raclette grill is cheese and a lambskin
+ * slipper meat. Asked first, by name.
+ */
+const LEAFLET_NON_FOOD: readonly Rule<DepartmentId>[] = [
+  ["produce", { name: /nordmanntanne|tannenbaum|weihnachtsbote|blumenstrauss/ }],
+  [
+    "electro",
+    {
+      name: /staubsauger|trimmer|rasierer|fritteuse|wasserkocher|bugeleisen|energiesparregler|raclette-?grill|raclette »|zerkleinerer|wasserfilter|wanduhr|\bakku-|plattenspieler|smart-tv|fernseher/,
+    },
+  ],
+  [
+    "leisure",
+    {
+      name: /\b(herren|damen)\b|socken|strumpf|jogginghose|jacke\b|shirt\b|mutze|handschuhe|geldborse|hosentrager|gurtel|retroshorts|\bbhs?\b|hausschuhe|bettwasche|\bkfz|enteiser|frostschutz|\bpuppe\b|malbuch|malset|stickerbuch|stickeralbum|stickset|brettspiel|sammelkarten|sammelstars|blind (box|pack)|mandala|notizbuch|federmappchen|plusch/,
+    },
+  ],
+  [
+    "drugstore",
+    {
+      name: /geschenkpackung|geschenkset|einlagen\b|megaperls|color gel|swiffer|pflegeset|mullbeutel|gefrierbeutel|frischhaltefolie|kosmetikbeutel|filtertuten/,
+    },
+  ],
+  [
+    "home",
+    {
+      name: /pfanne\b|kochtopf|kasserolle|brater\b|thermoschussel|thermoglaser|schusselset|besteckset|frischhaltedosen|brotdose|holzbrett|auflaufform|kuchenutensilien|kerzen\b|fussmatte|flechtkorb|organizer|\bnapf|briketts|anzunde|feuerzeug|raclette ?(zubehor|tischerhohung)|spruherset|reinigungs-set/,
+      // What is described in bullet points and none of the above is a household article.
+      desc: /^•/,
+    },
+  ],
+];
+
+/** Leaflets write "tiefgekühlt" where Kaufland writes "tiefgefroren". */
+const LEAFLET_FROZEN: Pattern = {
+  desc: /tiefgekuhlt|tiefgefroren/,
+  name: /\beis\b|(?<!r)eis$|ice cream|viennetta|\bmagnum\b|langnese|flutschfinger/,
+};
+
+/** Fruit and vegetables, by name: asked before the shared rules, which read "Honigtomaten" as honey. */
+const LEAFLET_PRODUCE: Pattern = {
+  name: /bananen|\bapfel\b|\bbirnen|ingwer|maronen|salatmix|eisbergsalat|mohren|susskartoffel|speisekartoffeln|tomaten\b|granatapfel|clementinen|mandarinen|orangen\b|zitronen|trauben|avocado|ananas\b|\bkiwi|mango\b|knoblauch|brokkoli|blumenkohl|rosenkohl|\bgurken\b|champignon|litschi|erdbeeren|himbeeren|heidelbeeren/,
+  not: /konserve|saft|mark\b|ketchup|sauce|gewurz|gefriergetrocknet|chips|mus\b|aufstrich|konfiture|\beis\b|joghurt|tee\b|schoko|\bol\b|pizza|suppe|wurst|rosti|reibekuchen|duft|reiniger|shots/,
+};
+
+/** What the shared rules leave open: brands and words of the leaflets. The first match decides. */
+const LEAFLET_RULES: readonly Rule<DepartmentId>[] = [
+  [
+    "drinks",
+    {
+      name: /pepsi|volvic|guinness|heineken|capri-sun|direktsaft|\bshots\b|\bbrau\b|bordeaux|montepulciano|\btinto\b|bacardi|veterano|edelbrand|^hugo$|partybecher|proteindrink|champagner|cremant|gluhwein/,
+      desc: /\d ?% ?vol|zzgl\. (pfand )?\d/,
+      not: /milch|joghurt/,
+    },
+  ],
+  [
+    "meat",
+    {
+      name: /mortadella|prosciutto|tyrolini|pulled (pork|beef)|beef rib|heidefruhstuck|zwiebelmett|\bbifi\b|lyoner|curry king|kaninchen|\bfuet\b|salame|rehwild|sucuk/,
+      desc: /fruhstucksfleisch|salami\b/,
+    },
+  ],
+  [
+    "fish",
+    { name: /matjes|bratrollchen|sardellen|garnelen|frutti di mare|\bfish\b|feinmarinaden/ },
+  ],
+  [
+    "dairy",
+    {
+      name: /\bbuko\b|leerdammer|patros|cheestrings|\bfroop\b|almighurt|actimel|\blatta\b|sanella|deli reform|burrata|ziegentaler|cremeux|wurzige ziege|cremoso|violife|\beier\b|griesstraum|paula\b/,
+      desc: /weichkase|schnittkase|frischkase|hartkase/,
+    },
+  ],
+  [
+    "sweets",
+    {
+      name: /haribo|milka|\bmerci\b|lindt|ritter sport|pringles|celebrations|snickers|after eight|choco crossies|mozart ?kugeln|pick up|nesquik|cini minis|cracker|saltletts|stollen\b|chocoluv|mini kugeln|mischbeutel|wrigley|tchibo|dallmayr|jacobs|nescafe|melitta auslese|caotina|waldfrucht|hagebutte|hibiskus|macarons|\bchoco\b/,
+      desc: /kakaopulver/,
+    },
+  ],
+  [
+    "staples",
+    {
+      name: /brot\b|hefezopf|brioche|backkunst|speisestarke|backhefe|wildreis|streudekor|chocolate chunks|laugenstange|crodot|spatzle|gefriergetrocknet|brownie|cheesecake/,
+      desc: /honig\b/,
+    },
+  ],
+  [
+    "deli",
+    {
+      name: /hummus|maultaschen|apfelmus|obstkonserven|piquillo|ravioli|dressing|aceto|balsamico|fruchtaufstrich|homann|\bwurze\b|wurzmischung|sauce|saucen\b|\bfond\b|puree|kroketten/,
+    },
+  ],
+];
+
+/**
+ * The category of an offer read from a leaflet, from its name and description. The shared rules
+ * are asked too, but not first: see `LEAFLET_NON_FOOD`.
+ */
+export function guessLeafletDepartment(offer: {
+  name: string;
+  description?: string;
+  unit?: string;
+}): string | undefined {
+  // Footnote marks are not part of the name: "Mehrkornbrot²".
+  const name = normalize(offer.name.replace(/[*¹²³⁴-⁹]/g, "")).trim();
+  const t: Texts = {
+    name,
+    sub: name,
+    desc: normalize(offer.description ?? "").trim(),
+    unit: normalize(offer.unit ?? ""),
+  };
+  const id =
+    (matches(LEAFLET_FROZEN, t) ? "frozen" : undefined) ??
+    firstMatch(LEAFLET_NON_FOOD, t) ??
+    (matches(LEAFLET_PRODUCE, t) ? "produce" : undefined) ??
+    firstMatch(RULES, t) ??
+    firstMatch(LEAFLET_RULES, t);
+  return id ? DEPARTMENTS[id] : undefined;
+}
+
 // ---------- Groups within a department ----------
 
 export const OTHER_GROUP = "Sonstiges";

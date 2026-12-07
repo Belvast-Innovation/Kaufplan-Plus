@@ -1,6 +1,6 @@
 /** A leaflet's offers in the form of the site's own offers, so that both are shown alike. */
 
-import { DEPARTMENTS, guessDepartment } from "../classify";
+import { DEPARTMENTS, guessLeafletDepartment } from "../classify";
 import type { IsoDate } from "../data";
 import type { LeafletSource, Offer } from "../offers";
 import { UNDATED_DAYS, type ImportedLeaflet } from "./leaflet";
@@ -81,7 +81,7 @@ export function leafletOffers(leaflet: ImportedLeaflet): Offer[] {
     if (read.oldPrice) offer.oldPrice = read.oldPrice;
     if (read.unit) offer.unit = read.unit;
     if (read.basePrice) offer.basePrice = basePriceText(read.basePrice);
-    const department = guessDepartment(offer) ?? sectionDepartment(read.section);
+    const department = guessLeafletDepartment(read) ?? sectionDepartment(read.section);
     if (department) offer.department = department;
     offers.push(offer);
   }
