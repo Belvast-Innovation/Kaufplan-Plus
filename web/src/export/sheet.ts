@@ -13,7 +13,16 @@ import type { IsoDate } from "../data";
 import { berlinToday, formatDate, formatDay, weekdayShort } from "../dates";
 import { discountPercent } from "../deals";
 import { departmentOf } from "../offers";
-import { groupItems, OWN_ENTRIES, type Layout, type ListItem, type ListStore } from "../shopping";
+import {
+  groupItems,
+  groupSources,
+  OWN_ENTRIES,
+  sourceOf,
+  type ItemSource,
+  type Layout,
+  type ListItem,
+  type ListStore,
+} from "../shopping";
 import { formatPrice } from "../ui/cards";
 import { RETAILER_NAMES } from "../prospekt/leaflet";
 import {
@@ -35,6 +44,8 @@ export interface SheetOptions {
   layout: Layout;
   /** A page (or more) of its own for every day on which offers start. */
   split: boolean;
+  /** Pages of their own for every retailer, when the list has offers of more than one. */
+  perRetailer: boolean;
   /** When the offer data was read; null when it is not loaded. */
   generatedAt: Date | null;
   today: IsoDate;
@@ -43,7 +54,7 @@ export interface SheetOptions {
 /* ---------- Sections ---------- */
 
 export interface SheetSection {
-  /** "Gültig ab Do, 19.11."; null for a list that is not split. */
+  /** "Gültig ab Do, 19.11.", "REWE" or both; null for a list that is not split. */
   heading: string | null;
   items: ListItem[];
 }
@@ -52,11 +63,7 @@ export interface SheetSection {
  * With `split`, one section per day on which offers of the list start; offers that already
  * apply share one. Free-text entries and ended offers belong to no day: they go first.
  */
-export function sheetSections(
-  items: readonly ListItem[],
-  split: boolean,
-  today: IsoDate,
-): SheetSection[] {
+function daySections(items: readonly ListItem[], split: boolean, today: IsoDate): SheetSection[] {
   if (!split) return [{ heading: null, items: [...items] }];
   const byStart = new Map<string, ListItem[]>();
   const other: ListItem[] = [];
@@ -81,6 +88,44 @@ export function sheetSections(
   if (!first) return [{ heading: null, items: other }];
   first.items = [...first.items, ...other];
   return sections;
+}
+
+type Retailer = Exclude<ItemSource, null>;
+
+const SOURCE_NAMES: Record<Retailer, string> = { kaufland: "Kaufland", ...RETAILER_NAMES };
+
+/** Whose offers these entries are, Kaufland first. */
+export function sheetSources(items: readonly ListItem[]): Retailer[] {
+  return groupSources(items)
+    .map((group) => group.source)
+    .filter((source): source is Retailer => source !== null);
+}
+
+/**
+ * The parts of the sheet that start on a page of their own. With `perRetailer`, the offers of
+ * every retailer are one part, Kaufland's first; a list with offers of one retailer only is
+ * not parted. With `split`, a part is divided by the days on which its offers start. Free-text
+ * entries are bought anywhere: they stay with the first part.
+ */
+export function sheetSections(
+  items: readonly ListItem[],
+  split: boolean,
+  today: IsoDate,
+  perRetailer = false,
+): SheetSection[] {
+  const sources = sheetSources(items);
+  if (!perRetailer || sources.length < 2) return daySections(items, split, today);
+  const [first] = sources;
+  return sources.flatMap((source) => {
+    const own = items.filter((item) => {
+      const from = sourceOf(item);
+      return from === source || (from === null && source === first);
+    });
+    return daySections(own, split, today).map((section) => ({
+      heading: [SOURCE_NAMES[source], section.heading].filter(Boolean).join(" · "),
+      items: section.items,
+    }));
+  });
 }
 
 /* ---------- What is printed of an item ---------- */
@@ -113,7 +158,7 @@ interface Facts {
 }
 
 /** `late` is left out when the page already says from when its offers apply. */
-function facts(item: ListItem, { today, showLate }: Context): Facts {
+function facts(item: ListItem, { today, showLate, named }: Context): Facts {
   const { offer } = item;
   const base = {
     quantity: item.quantity > 1 ? `${String(item.quantity)}×` : "",
@@ -143,9 +188,9 @@ function facts(item: ListItem, { today, showLate }: Context): Facts {
   }
   const names = offerNames(offer);
   const { name } = names;
-  // On paper nothing else says which retailer's leaflet an offer is from.
+  // On paper nothing else says which retailer's leaflet an offer is from, unless the page does.
   const brand = offer.leaflet
-    ? `${RETAILER_NAMES[offer.leaflet.retailer]}, ${pageText(offer.leaflet)}`
+    ? `${named ? "" : `${RETAILER_NAMES[offer.leaflet.retailer]}, `}${pageText(offer.leaflet)}`
     : names.brand;
   const second = secondPrice(offer);
   const { text, deposit } = splitDeposit(offer.description);
@@ -212,6 +257,8 @@ interface Context {
   pictures: Pictures;
   /** Mark offers that start later than Monday; not on pages that are headed with the day. */
   showLate: boolean;
+  /** The head of the page names the one retailer whose offers are on it. */
+  named: boolean;
 }
 
 /** Lines of a text in a width; more than `max` lines end with an ellipsis. */
@@ -767,12 +814,39 @@ function storeLine(store: ListStore | null): string {
   return store ? `Kaufland ${store.name}, ${store.street}, ${store.plz} ${store.city}` : "";
 }
 
+/**
+ * Where the entries of a page are bought: the Kaufland store for Kaufland's offers, the name of
+ * the retailer for those of a leaflet (which is not of a store that could be named).
+ */
+function whereLine(store: ListStore | null, sources: readonly Retailer[]): string {
+  if (!sources.length) return storeLine(store);
+  return sources
+    .map((source) => (source === "kaufland" && store ? storeLine(store) : SOURCE_NAMES[source]))
+    .join(" · ");
+}
+
+/** Where the prices are from, and that nobody vouches for them. */
+function footLine(sources: readonly Retailer[], generatedAt: Date | null): string {
+  const leaflets = sources.filter((source) => source !== "kaufland").map((s) => SOURCE_NAMES[s]);
+  const parts: string[] = [];
+  if (generatedAt && (sources.includes("kaufland") || !leaflets.length)) {
+    parts.push(`laut kaufland.de, Stand ${formatDate(berlinToday(generatedAt))}`);
+  }
+  if (leaflets.length === 1) parts.push(`aus dem importierten Prospekt von ${leaflets.join("")}`);
+  if (leaflets.length > 1) {
+    parts.push(`aus den importierten Prospekten von ${leaflets.join(" und ")}`);
+  }
+  const from = parts.length ? `Angebote ${parts.join(" und ")}. ` : "";
+  return `${from}Preise und Verfügbarkeit ohne Gewähr.`;
+}
+
 /** Title, store and the section's heading; returns where the content starts. */
 function drawHead(page: Page, options: SheetOptions, section: SheetSection): number {
   const title = "Einkaufszettel";
   page.text(title, MARGIN, MARGIN + 15 * CAP, 15, true, INK);
   const room = WIDTH - textWidth(title, 15, true) - 16;
-  const [store] = fit(storeLine(options.store), room, 8.5, false, 1);
+  const where = whereLine(options.store, sheetSources(section.items));
+  const [store] = fit(where, room, 8.5, false, 1);
   if (store) right(page, store, MARGIN + WIDTH, MARGIN + 15 * CAP, 8.5, false, INK);
   let top = MARGIN + 18;
   const count = `${String(section.items.length)} ${section.items.length === 1 ? "Eintrag" : "Einträge"}`;
@@ -799,10 +873,15 @@ interface Laid {
 }
 
 function lay(options: SheetOptions, pictures: Pictures): Laid {
-  const sections = sheetSections(options.items, options.split, options.today);
-  const context = { today: options.today, pictures, showLate: !options.split };
+  const sections = sheetSections(options.items, options.split, options.today, options.perRetailer);
   const sheets: SheetPage[] = [];
   sections.forEach((section, index) => {
+    const context = {
+      today: options.today,
+      pictures,
+      showLate: !options.split,
+      named: sheetSources(section.items).length === 1,
+    };
     const room = BOTTOM - contentTop(section);
     const draws: SheetPage["draw"][] =
       options.layout === "kacheln"
@@ -818,15 +897,12 @@ function lay(options: SheetOptions, pictures: Pictures): Laid {
     }
   });
 
-  const stand = options.generatedAt
-    ? `Angebote laut kaufland.de, Stand ${formatDate(berlinToday(options.generatedAt))}. `
-    : "";
-  const footer = `${stand}Preise und Verfügbarkeit ohne Gewähr.`;
   const ends: number[] = [];
   const pages = sheets.map((sheet, i) => {
     const page = new Page();
     const section = sections[sheet.section] ?? { heading: null, items: [] };
     const top = drawHead(page, options, section);
+    const footer = footLine(sheetSources(section.items), options.generatedAt);
     const room = BOTTOM - top;
     ends.push(sheet.draw(page, top, room));
     const baseline = PAGE_H - MARGIN;

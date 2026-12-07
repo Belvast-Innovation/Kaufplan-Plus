@@ -7,11 +7,12 @@ import {
   sheetPictures,
   sheetSections,
   sheetSource,
+  sheetSources,
   sheetTitle,
   type SheetOptions,
 } from "../src/export/sheet";
 import type { Offer } from "../src/offers";
-import { emptyList, parseList, setSplit, type ListItem } from "../src/shopping";
+import { emptyList, parseList, setPerRetailer, setSplit, type ListItem } from "../src/shopping";
 
 const SUNDAY = "2026-11-15";
 const STORE = {
@@ -61,6 +62,7 @@ function options(items: ListItem[], fields: Partial<SheetOptions> = {}): SheetOp
     items,
     layout: "kacheln",
     split: true,
+    perRetailer: false,
     generatedAt: new Date("2026-11-15T18:18:00+01:00"),
     today: SUNDAY,
     ...fields,
@@ -321,6 +323,101 @@ describe("sheetSource", () => {
   it("names the store in the title", () => {
     expect(sheetTitle(STORE)).toBe("Einkaufszettel Kaufland Karlsruhe-Oststadt");
     expect(sheetTitle(null)).toBe("Einkaufszettel");
+  });
+});
+
+describe("pages per retailer", () => {
+  const from = (n: number, retailer: "rewe" | "netto", fields: Partial<Offer> = {}) =>
+    item(n, {
+      title: "",
+      subtitle: `Artikel ${String(n)}`,
+      leaflet: { retailer, page: n },
+      ...fields,
+    });
+  const mixed = [
+    from(1, "netto"),
+    text(1, "Brot"),
+    item(2),
+    from(3, "rewe", { salesFrom: "2026-11-19" }),
+    from(4, "rewe"),
+  ];
+
+  it("lists whose offers the entries are, Kaufland first", () => {
+    expect(sheetSources(mixed)).toEqual(["kaufland", "rewe", "netto"]);
+    expect(sheetSources([text(1, "Brot")])).toEqual([]);
+  });
+
+  it("gives every retailer a section, free-text entries with the first", () => {
+    const sections = sheetSections(mixed, false, SUNDAY, true);
+    expect(sections.map((s) => s.heading)).toEqual(["Kaufland", "REWE", "Netto"]);
+    expect(sections.map((s) => s.items.map((i) => i.id))).toEqual([
+      ["t1", "i2"],
+      ["i3", "i4"],
+      ["i1"],
+    ]);
+  });
+
+  it("divides a retailer's section by start days", () => {
+    const sections = sheetSections(mixed, true, SUNDAY, true);
+    expect(sections.map((s) => s.heading)).toEqual([
+      "Kaufland · Gültig ab Mo, 16.11.",
+      "REWE · Gültig ab Mo, 16.11.",
+      "REWE · Gültig ab Do, 19.11.",
+      "Netto · Gültig ab Mo, 16.11.",
+    ]);
+    expect(sheetPageCount(options(mixed, { perRetailer: true }))).toBe(4);
+    expect(sheetPageCount(options(mixed, { perRetailer: true, split: false }))).toBe(3);
+  });
+
+  it("does not part a list with offers of one retailer", () => {
+    const one = [from(1, "rewe"), from(2, "rewe"), text(1, "Brot")];
+    expect(sheetSections(one, false, SUNDAY, true)).toEqual([{ heading: null, items: one }]);
+    expect(sheetSections([item(1)], false, SUNDAY, true)).toEqual([
+      { heading: null, items: [item(1)] },
+    ]);
+  });
+
+  it("names on every page where its offers are from", () => {
+    for (const layout of ["kacheln", "liste"] as const) {
+      const source = sheetSource(
+        options(mixed, { layout, split: false, perRetailer: true }),
+        new Map(),
+      );
+      expect(source).toContain("(Seite 3/3)");
+      // The head of a page names the retailer, so the entries only say the leaflet's page.
+      expect(source).toContain("(Prospekt S. 3)");
+      expect(source).not.toContain("(REWE, Prospekt S. 3)");
+      expect(source).toContain(
+        "(Kaufland Karlsruhe-Oststadt, Durlacher Allee 111, 76137 Karlsruhe)",
+      );
+      expect(source).toContain("(Angebote laut kaufland.de, Stand 15.11.2026. Preise ");
+      expect(source).toContain("(Angebote aus dem importierten Prospekt von REWE. Preise ");
+      expect(source).toContain("(Angebote aus dem importierten Prospekt von Netto. Preise ");
+    }
+  });
+
+  it("names all of them on a sheet that is not parted", () => {
+    const source = sheetSource(options(mixed, { split: false }), new Map());
+    expect(source).toContain("76137 Karlsruhe \\267 REWE \\267 Netto)");
+    expect(source).toContain(
+      "(Angebote laut kaufland.de, Stand 15.11.2026 und aus den importierten Prospekten von REWE und Netto. Preise ",
+    );
+    expect(source).toContain("(REWE, Prospekt S. 3)");
+  });
+
+  it("does not name the Kaufland store on a sheet without offers of Kaufland", () => {
+    const source = sheetSource(options([from(1, "rewe")], { split: false }), new Map());
+    expect(source).not.toContain("Karlsruhe-Oststadt,");
+    expect(source).not.toContain("kaufland.de");
+    expect(source).toContain("(REWE)");
+    expect(source).toContain("(Prospekt S. 1)");
+  });
+
+  it("is on by default and stored with the list", () => {
+    expect(emptyList().perRetailer).toBe(true);
+    expect(parseList("{}").perRetailer).toBe(true);
+    const off = setPerRetailer(emptyList(), false);
+    expect(parseList(JSON.stringify(off)).perRetailer).toBe(false);
   });
 });
 

@@ -431,7 +431,10 @@ KEF_EXTRA_JSON=fixtures/extra.json npm run build && npm run preview
   JPEGs and embedded as they are): clippings with picture, name, price, comparison price, unit,
   card price and the days the price applies, or compact rows by category. Pages that are
   followed by another one are filled to the bottom. With "Je Starttag eine eigene Seite" (on by
-  default) the offers of every start day begin a page of their own. `data/offers/` is optional (`fixtures/offers/` in development, `KEF_OFFERS_DIR` for a
+  default) the offers of every start day begin a page of their own; with "Nach Händler trennen"
+  (on by default, offered when the list has offers of more than one retailer) so do the offers
+  of every retailer. The head of a page names where its entries are bought, the footer where
+  the prices are from. `data/offers/` is optional (`fixtures/offers/` in development, `KEF_OFFERS_DIR` for a
   build); without it the list still takes own entries.
 - _Extra-Angebote_: `data/deals.json` is loaded after the Extra stores and is optional like
   `cards.json` (`fixtures/deals.json` in development, `KEF_DEALS_JSON` for a build). One card per

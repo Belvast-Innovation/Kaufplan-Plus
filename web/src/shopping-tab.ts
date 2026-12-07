@@ -57,6 +57,7 @@ import {
   removeOffer,
   saveList,
   setLayout,
+  setPerRetailer,
   setSplit,
   setNote,
   setQuantity,
@@ -73,7 +74,13 @@ import { RETAILER_NAMES } from "./prospekt/leaflet";
 import { leafletOffers } from "./prospekt/offers";
 import { mountLeafletPanel } from "./prospekt/panel";
 import { RETAILERS, type Retailer } from "./prospekt/parse";
-import { sheetPageCount, sheetPdf, sheetPictures, type SheetOptions } from "./export/sheet";
+import {
+  sheetPageCount,
+  sheetPdf,
+  sheetPictures,
+  sheetSources,
+  type SheetOptions,
+} from "./export/sheet";
 import { setupSelect, type SelectOption } from "./ui/select";
 import {
   departmentIcon,
@@ -464,32 +471,43 @@ export function mountShopping(root: HTMLElement, ctx: ShoppingContext): Shopping
   const layoutSwitch = segmented<Layout>("Druckbild", "zettel-layout", (value) => {
     change(setLayout(list, value), false);
   });
-  const splitInput = h("input", {
-    type: "checkbox",
-    role: "switch",
-    class: "switch__input",
-    on: {
-      change: () => {
-        change(setSplit(list, splitInput.checked), false);
+  /** A switch among the print settings; `set` is called with what the user chose. */
+  const printSwitch = (legend: string, label: string, set: (on: boolean) => void) => {
+    const input = h("input", {
+      type: "checkbox",
+      role: "switch",
+      class: "switch__input",
+      on: {
+        change: () => {
+          set(input.checked);
+        },
       },
-    },
-  });
-  const splitSwitch = h(
-    "fieldset",
-    { class: "outlined switch-field" },
-    h("legend", { class: "outlined__label" }, "Seiten"),
-    h(
-      "label",
-      { class: "switch" },
-      splitInput,
-      h("span", { class: "switch__label" }, "Je Starttag eine eigene Seite"),
+    });
+    const field = h(
+      "fieldset",
+      { class: "outlined switch-field" },
+      h("legend", { class: "outlined__label" }, legend),
       h(
-        "span",
-        { class: "switch__track", "aria-hidden": "true" },
-        h("span", { class: "switch__thumb" }),
+        "label",
+        { class: "switch" },
+        input,
+        h("span", { class: "switch__label" }, label),
+        h(
+          "span",
+          { class: "switch__track", "aria-hidden": "true" },
+          h("span", { class: "switch__thumb" }),
+        ),
       ),
-    ),
-  );
+    );
+    return { input, field };
+  };
+  const splitSwitch = printSwitch("Seiten", "Je Starttag eine eigene Seite", (on) => {
+    change(setSplit(list, on), false);
+  });
+  // Only offered for a list with offers of more than one retailer (see `renderPrint`).
+  const retailerSwitch = printSwitch("Händler", "Nach Händler trennen", (on) => {
+    change(setPerRetailer(list, on), false);
+  });
   const printButton = h(
     "button",
     { type: "button", class: "btn btn--filled", on: { click: () => void openPdf() } },
@@ -501,7 +519,13 @@ export function mountShopping(root: HTMLElement, ctx: ShoppingContext): Shopping
   const printBox = h(
     "div",
     { class: "zprint" },
-    h("div", { class: "zprint__options" }, layoutSwitch.field, splitSwitch),
+    h(
+      "div",
+      { class: "zprint__options" },
+      layoutSwitch.field,
+      splitSwitch.field,
+      retailerSwitch.field,
+    ),
     h("div", { class: "zprint__go" }, printButton, printNote),
   );
   const clearSlot = h("div", { class: "zactions__clear" });
@@ -989,6 +1013,7 @@ export function mountShopping(root: HTMLElement, ctx: ShoppingContext): Shopping
       items: list.items,
       layout: list.layout,
       split: list.split,
+      perRetailer: list.perRetailer,
       generatedAt: catalog?.generatedAt ?? null,
       today: today(),
     };
@@ -996,7 +1021,9 @@ export function mountShopping(root: HTMLElement, ctx: ShoppingContext): Shopping
 
   /** The print settings and how many pages they give; the layout needs no pictures for that. */
   function renderPrint(): void {
-    splitInput.checked = list.split;
+    splitSwitch.input.checked = list.split;
+    retailerSwitch.input.checked = list.perRetailer;
+    retailerSwitch.field.hidden = sheetSources(list.items).length < 2;
     const pages = sheetPageCount(sheetOptions());
     printButton.disabled = pages === 0 || printing;
     if (!printing) printNote.textContent = pages === 0 ? "" : pageCountText(pages);

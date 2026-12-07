@@ -50,10 +50,12 @@ export interface ShoppingList {
   layout: Layout;
   /** Print the offers of every start day on pages of their own. */
   split: boolean;
+  /** Print the offers of every retailer on pages of their own. */
+  perRetailer: boolean;
 }
 
 export function emptyList(): ShoppingList {
-  return { store: null, items: [], layout: "kacheln", split: true };
+  return { store: null, items: [], layout: "kacheln", split: true, perRetailer: true };
 }
 
 // ---------- Storage ----------
@@ -181,6 +183,7 @@ export function parseList(json: string | null): ShoppingList {
       ? (raw.layout as Layout)
       : "kacheln",
     split: raw.split !== false,
+    perRetailer: raw.perRetailer !== false,
   };
 }
 
@@ -297,6 +300,10 @@ export function setLayout(list: ShoppingList, layout: Layout): ShoppingList {
 
 export function setSplit(list: ShoppingList, split: boolean): ShoppingList {
   return { ...list, split };
+}
+
+export function setPerRetailer(list: ShoppingList, perRetailer: boolean): ShoppingList {
+  return { ...list, perRetailer };
 }
 
 // ---------- Comparing with the current offers ----------
