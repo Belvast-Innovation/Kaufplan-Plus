@@ -30,6 +30,9 @@ const SECTIONS: [RegExp, string][] = [
   [/süßwaren|knabber/i, DEPARTMENTS.sweets],
 ];
 
+/** What Netto bakes in the store is bread, whatever it is filled with: "Käse-Laugen Breze". */
+const BAKERY = /bake-off/i;
+
 function sectionDepartment(section: string | undefined): string | undefined {
   return section === undefined ? undefined : SECTIONS.find(([words]) => words.test(section))?.[1];
 }
@@ -81,7 +84,10 @@ export function leafletOffers(leaflet: ImportedLeaflet): Offer[] {
     if (read.oldPrice) offer.oldPrice = read.oldPrice;
     if (read.unit) offer.unit = read.unit;
     if (read.basePrice) offer.basePrice = basePriceText(read.basePrice);
-    const department = guessLeafletDepartment(read) ?? sectionDepartment(read.section);
+    const department =
+      read.section !== undefined && BAKERY.test(read.section)
+        ? DEPARTMENTS.staples
+        : (guessLeafletDepartment(read) ?? sectionDepartment(read.section));
     if (department) offer.department = department;
     offers.push(offer);
   }

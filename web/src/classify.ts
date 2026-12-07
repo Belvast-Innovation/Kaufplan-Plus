@@ -269,7 +269,9 @@ const LEAFLET_NON_FOOD: readonly Rule<DepartmentId>[] = [
   [
     "electro",
     {
-      name: /staubsauger|trimmer|rasierer|fritteuse|wasserkocher|bugeleisen|energiesparregler|raclette-?grill|raclette »|zerkleinerer|wasserfilter|wanduhr|\bakku-|plattenspieler|smart-tv|fernseher/,
+      name: /staubsauger|trimmer|rasierer|fritteuse|wasserkocher|bugeleisen|energiesparregler|raclette-?grill|raclette »|zerkleinerer|wanduhr|\bakku-|plattenspieler|smart-tv|fernseher/,
+      // A chopper worked by hand is a kitchen utensil.
+      not: /manuelle bedienung/,
     },
   ],
   [
@@ -287,7 +289,7 @@ const LEAFLET_NON_FOOD: readonly Rule<DepartmentId>[] = [
   [
     "home",
     {
-      name: /pfanne\b|kochtopf|kasserolle|brater\b|thermoschussel|thermoglaser|schusselset|besteckset|frischhaltedosen|brotdose|holzbrett|auflaufform|kuchenutensilien|kerzen\b|fussmatte|flechtkorb|organizer|\bnapf|briketts|anzunde|feuerzeug|raclette ?(zubehor|tischerhohung)|spruherset|reinigungs-set/,
+      name: /pfanne\b|kochtopf|kasserolle|brater\b|thermoschussel|thermoglaser|schusselset|besteckset|frischhaltedosen|brotdose|holzbrett|auflaufform|kuchenutensilien|kerzen\b|fussmatte|flechtkorb|organizer|\bnapf|briketts|anzunde|feuerzeug|raclette ?(zubehor|tischerhohung)|spruherset|reinigungs-set|wasserfilter|wc-burste/,
       // What is described in bullet points and none of the above is a household article.
       desc: /^•/,
     },
@@ -306,12 +308,34 @@ const LEAFLET_PRODUCE: Pattern = {
   not: /konserve|saft|mark\b|ketchup|sauce|gewurz|gefriergetrocknet|chips|mus\b|aufstrich|konfiture|\beis\b|joghurt|tee\b|schoko|\bol\b|pizza|suppe|wurst|rosti|reibekuchen|duft|reiniger|shots/,
 };
 
+/**
+ * What the shared rules would place wrongly, each by a word that comes before the right one in
+ * their order: a "Gulaschsuppe" is not meat, a "Schoko Pudding" not chocolate. Asked before them.
+ */
+const LEAFLET_FIRST: readonly Rule<DepartmentId>[] = [
+  // A deposit is printed with drinks, and with yoghurt in a jar.
+  ["drinks", { desc: /zzgl\. (pfand )?\d/, not: /milch|joghurt|sahne|coffee|pudding/ }],
+  [
+    "dairy",
+    {
+      name: /pudding|\bpaula\b|choco fresh|eiskaffee|coffee drink|hafer-?drink|proteindrink|dessertsosse|raucherkase|patros/,
+      desc: /schmelzkase/,
+    },
+  ],
+  ["meat", { name: /aperitivo platte|^dietz / }],
+  ["deli", { name: /\bfond\b|gulaschsuppe|reibekuchen|rosti|teig\b|nussol\b/ }],
+  ["staples", { name: /kuverture|fruchtaufstrich|kakao creme|nesquik|cini minis/ }],
+];
+
+/** Fresh pasta from the cooling shelf is with the ready meals, as gnocchi are; dry pasta is not. */
+const CHILLED_PASTA = /pasta|spatzle|nudel/;
+
 /** What the shared rules leave open: brands and words of the leaflets. The first match decides. */
 const LEAFLET_RULES: readonly Rule<DepartmentId>[] = [
   [
     "drinks",
     {
-      name: /pepsi|volvic|guinness|heineken|capri-sun|direktsaft|\bshots\b|\bbrau\b|bordeaux|montepulciano|\btinto\b|bacardi|veterano|edelbrand|^hugo$|partybecher|proteindrink|champagner|cremant|gluhwein/,
+      name: /pepsi|volvic|guinness|heineken|capri-sun|direktsaft|\bshots\b|\bbrau\b|bordeaux|montepulciano|\btinto\b|bacardi|veterano|edelbrand|^hugo$|partybecher|champagner|cremant|gluhwein/,
       desc: /\d ?% ?vol|zzgl\. (pfand )?\d/,
       not: /milch|joghurt/,
     },
@@ -337,7 +361,7 @@ const LEAFLET_RULES: readonly Rule<DepartmentId>[] = [
   [
     "sweets",
     {
-      name: /haribo|milka|\bmerci\b|lindt|ritter sport|pringles|celebrations|snickers|after eight|choco crossies|mozart ?kugeln|pick up|nesquik|cini minis|cracker|saltletts|stollen\b|chocoluv|mini kugeln|mischbeutel|wrigley|tchibo|dallmayr|jacobs|nescafe|melitta auslese|caotina|waldfrucht|hagebutte|hibiskus|macarons|\bchoco\b/,
+      name: /haribo|milka|\bmerci\b|lindt|ritter sport|pringles|celebrations|snickers|after eight|choco crossies|mozart ?kugeln|pick up|cracker|saltletts|stollen\b|chocoluv|mini kugeln|mischbeutel|wrigley|tchibo|dallmayr|jacobs|nescafe|melitta auslese|caotina|waldfrucht|hagebutte|hibiskus|macarons|\bchoco\b/,
       desc: /kakaopulver/,
     },
   ],
@@ -351,7 +375,7 @@ const LEAFLET_RULES: readonly Rule<DepartmentId>[] = [
   [
     "deli",
     {
-      name: /hummus|maultaschen|apfelmus|obstkonserven|piquillo|ravioli|dressing|aceto|balsamico|fruchtaufstrich|homann|\bwurze\b|wurzmischung|sauce|saucen\b|\bfond\b|puree|kroketten/,
+      name: /hummus|maultaschen|apfelmus|obstkonserven|piquillo|ravioli|dressing|aceto|balsamico|homann|\bwurze\b|wurzmischung|sauce|saucen\b|\bfond\b|puree|kroketten/,
     },
   ],
 ];
@@ -377,6 +401,8 @@ export function guessLeafletDepartment(offer: {
     (matches(LEAFLET_FROZEN, t) ? "frozen" : undefined) ??
     firstMatch(LEAFLET_NON_FOOD, t) ??
     (matches(LEAFLET_PRODUCE, t) ? "produce" : undefined) ??
+    firstMatch(LEAFLET_FIRST, t) ??
+    (t.desc.includes("gekuhlt") && CHILLED_PASTA.test(t.name) ? "deli" : undefined) ??
     firstMatch(RULES, t) ??
     firstMatch(LEAFLET_RULES, t);
   return id ? DEPARTMENTS[id] : undefined;

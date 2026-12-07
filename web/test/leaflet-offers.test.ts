@@ -150,6 +150,15 @@ describe("leafletOffers", () => {
     expect(unknown?.department).toBeUndefined();
   });
 
+  it("takes what the store bakes for bread, whatever it is filled with", () => {
+    const [baked, shelf] = convert([
+      read("netto", "Käse-Laugen Breze", { section: "Bake-Off" }),
+      read("netto", "Käse-Laugen Breze", { section: "Knüller der Woche", price: "2.00" }),
+    ]);
+    expect(baked?.department).toBe("Grundnahrungsmittel");
+    expect(shelf?.department).toBe("Molkereiprodukte, Fette");
+  });
+
   it("can be searched and sorted like the site's offers", () => {
     const offers = convert([
       read("netto", "Landbrot", { price: "1.29", oldPrice: "1.49" }),

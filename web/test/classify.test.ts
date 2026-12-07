@@ -116,6 +116,39 @@ describe("guessLeafletDepartment", () => {
     expect(of("Wildreis")).not.toBe("Tiefkühlkost");
   });
 
+  it("is not misled by a word that names another kind of goods", () => {
+    expect(of("Gulaschsuppe")).toBe("Feinkost, Konserven");
+    expect(of("Hofgut Rinder Fond")).toBe("Feinkost, Konserven");
+    expect(of("Frischer Flammkuchenteig")).toBe("Feinkost, Konserven");
+    expect(of("Walnussöl")).toBe("Feinkost, Konserven");
+    expect(of("Walnusskerne")).toBe("Grundnahrungsmittel");
+    expect(of("Hofgut Schoko Pudding")).toBe("Molkereiprodukte, Fette");
+    expect(of("Hofgut Räucherkäse Natur oder Schinken")).toBe("Molkereiprodukte, Fette");
+    expect(of("Hofgut Eiskaffee")).toBe("Molkereiprodukte, Fette");
+    expect(of("Bio Matcha Hafer-Drink")).toBe("Molkereiprodukte, Fette");
+    expect(of("Kuvertüre Vollmilch")).toBe("Grundnahrungsmittel");
+    expect(of("Aperitivo Platte", "mit Salami")).toBe("Fleisch, Geflügel, Wurst");
+  });
+
+  it("takes what carries a deposit for a drink, except yoghurt in a jar", () => {
+    expect(of("Quux Bio Tee", "versch. Sorten zzgl. Pfand 0.25")).toBe("Getränke, Spirituosen");
+    expect(of("Quux Bio Tee", "versch. Sorten")).toBe("Kaffee, Tee, Süßwaren, Knabberartikel");
+    expect(of("Hofgut Joghurt", "versch. Sorten, zzgl. 0.15 Pfand")).toBe(
+      "Molkereiprodukte, Fette",
+    );
+  });
+
+  it("puts fresh pasta with the ready meals and dry pasta with the staples", () => {
+    expect(of("Spätzle", "gekühlt, versch. Sorten")).toBe("Feinkost, Konserven");
+    expect(of("Spätzle", "versch. Sorten")).toBe("Grundnahrungsmittel");
+  });
+
+  it("tells a utensil from an appliance", () => {
+    expect(of("Zerkleinerer", "• ca. 500 Watt")).toBe("Elektro, Büro, Medien");
+    expect(of("Zerkleinerer", "• manuelle Bedienung")).toBe("Heim, Haus");
+    expect(of("Wasserfilter-Kanne", "• ca. 3 l")).toBe("Heim, Haus");
+  });
+
   it("knows fruit and vegetables by name, but not what is made of them", () => {
     expect(of("Bananen", "Costa Rica")).toBe("Obst, Gemüse, Pflanzen");
     expect(of("Honigtomaten", "Niederlande")).toBe("Obst, Gemüse, Pflanzen");
