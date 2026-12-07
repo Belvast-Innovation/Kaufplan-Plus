@@ -15,7 +15,16 @@ import { discountPercent } from "../deals";
 import { departmentOf } from "../offers";
 import { groupItems, OWN_ENTRIES, type Layout, type ListItem, type ListStore } from "../shopping";
 import { formatPrice } from "../ui/cards";
-import { multiBuyText, offerNames, splitDeposit, unitFacts } from "../ui/shopping";
+import { RETAILER_NAMES } from "../prospekt/leaflet";
+import {
+  multiBuyText,
+  offerNames,
+  pageText,
+  secondPrice,
+  splitDeposit,
+  unitFacts,
+  whenText,
+} from "../ui/shopping";
 import { comparisonPrice, lateStart, packText, salesText } from "../ui/tile";
 import { wrapText } from "./layout";
 import { CAP, Page, PAGE_H, PAGE_W, pdfBlob, pdfFile, textWidth, type PdfImage } from "./pdfdoc";
@@ -89,6 +98,9 @@ interface Facts {
   /** "-57 %" */
   discount: string;
   cardPrice: string;
+  /** Whose the second price is: "Kaufland Card", and "Karte" where there is little room. */
+  cardHolder: string;
+  cardShort: string;
   /** The offer has no regular price. */
   cardOnly: boolean;
   units: { label: string; value: string }[];
@@ -119,6 +131,8 @@ function facts(item: ListItem, { today, showLate }: Context): Facts {
       oldPrice: "",
       discount: "",
       cardPrice: "",
+      cardHolder: "",
+      cardShort: "",
       cardOnly: false,
       units: [],
       multiBuy: "",
@@ -127,7 +141,13 @@ function facts(item: ListItem, { today, showLate }: Context): Facts {
       department: OWN_ENTRIES,
     };
   }
-  const { brand, name } = offerNames(offer);
+  const names = offerNames(offer);
+  const { name } = names;
+  // On paper nothing else says which retailer's leaflet an offer is from.
+  const brand = offer.leaflet
+    ? `${RETAILER_NAMES[offer.leaflet.retailer]}, ${pageText(offer.leaflet)}`
+    : names.brand;
+  const second = secondPrice(offer);
   const { text, deposit } = splitDeposit(offer.description);
   const discount = discountPercent(offer.price, offer.oldPrice);
   const late = showLate ? lateStart(offer, today) : null;
@@ -141,14 +161,16 @@ function facts(item: ListItem, { today, showLate }: Context): Facts {
     deposit: deposit === undefined ? "" : `+ ${formatPrice(deposit)} Pfand`,
     oldPrice: offer.oldPrice === undefined ? "" : comparisonPrice(offer.oldPrice),
     discount: discount === null ? "" : `-${String(discount)} %`,
-    cardPrice: offer.cardPrice === undefined ? "" : formatPrice(offer.cardPrice),
+    cardPrice: second === undefined ? "" : formatPrice(second.price),
+    cardHolder: second?.holder ?? "",
+    cardShort: second?.short ?? "",
     cardOnly: offer.price === undefined,
     units: unitFacts(offer).map((fact) => ({
       label: `${fact.card ? "Mit Karte: " : ""}${fact.label ?? ""}`.trim(),
       value: fact.value,
     })),
     multiBuy: multiBuyText(offer) ?? "",
-    when: offer.salesTo < today ? `Abgelaufen: ${salesText(offer)}` : salesText(offer),
+    when: offer.salesTo < today ? `Abgelaufen: ${salesText(offer)}` : whenText(offer),
     late: late === null ? "" : `erst ab ${late}.`,
     department: departmentOf(offer),
   };
@@ -357,7 +379,7 @@ function card(item: ListItem, context: Context): CardParts {
       y += priceRow;
     }
     if (cardRow) {
-      const label = f.cardOnly ? "nur mit Kaufland Card" : "mit Kaufland Card";
+      const label = `${f.cardOnly ? "nur " : ""}mit ${f.cardHolder}`;
       page?.text(f.cardPrice, x, y + 10.5, 11, true, BLUE);
       page?.text(label, x + textWidth(f.cardPrice, 11, true) + 5, y + 10.5, 7, false, BLUE);
       y += cardRow;
@@ -539,7 +561,15 @@ function row(item: ListItem, heading: string | null, context: Context): Row {
     if (f.cardPrice) {
       if (page) {
         right(page, f.cardPrice, edge, y + 9, 9.5, true, BLUE);
-        right(page, "Karte", edge - textWidth(f.cardPrice, 9.5, true) - 3, y + 9, 6.5, false, BLUE);
+        right(
+          page,
+          f.cardShort,
+          edge - textWidth(f.cardPrice, 9.5, true) - 3,
+          y + 9,
+          6.5,
+          false,
+          BLUE,
+        );
       }
       y += 12;
     }

@@ -27,16 +27,19 @@ export interface PanelOptions {
   importer(): Promise<ImportFile>;
   /** A leaflet of another retailer than the one shown was imported: show that one. */
   onRetailer(retailer: Retailer): void;
+  /** The leaflets kept changed: loaded, imported or removed. */
+  onChange(leaflets: ReadonlyMap<Retailer, ImportedLeaflet>): void;
 }
 
 export interface LeafletPanel {
   /** Show the panel of this retailer. */
   show(retailer: Retailer): void;
+  /** Read the stored leaflets, if that has not been done: the list needs them too. */
+  load(): void;
 }
 
 const SITES: Record<Retailer, string> = { rewe: "rewe.de", netto: "netto-online.de" };
 const STORES: Record<Retailer, string> = { rewe: "deines Marktes", netto: "deiner Filiale" };
-const PREVIEW = 30;
 
 const FAILURES: Record<ImportFailure, string> = {
   "too-large": "Die Datei ist zu groß für einen Prospekt.",
@@ -173,6 +176,7 @@ export function mountLeafletPanel(root: HTMLElement, options: PanelOptions): Lea
         },
       });
       leaflets.set(leaflet.retailer, leaflet);
+      options.onChange(leaflets);
       kept = false;
       if (options.records) {
         try {
@@ -215,6 +219,7 @@ export function mountLeafletPanel(root: HTMLElement, options: PanelOptions): Lea
       }
     }
     leaflets.delete(gone);
+    options.onChange(leaflets);
     render();
   }
 
@@ -355,36 +360,6 @@ export function mountLeafletPanel(root: HTMLElement, options: PanelOptions): Lea
         ),
       );
     }
-    const rest = leaflet.offers.length - PREVIEW;
-    const more = h("ul", { class: "zimport__list", hidden: true });
-    const moreButton =
-      rest > 0 &&
-      h(
-        "button",
-        {
-          type: "button",
-          class: "btn btn--sm btn--text",
-          on: {
-            click: () => {
-              replaceChildren(more, ...leaflet.offers.slice(PREVIEW).map(offerRow));
-              more.hidden = false;
-              if (moreButton) moreButton.hidden = true;
-            },
-          },
-        },
-        icon("expand_more"),
-        `Weitere ${count(rest, "Angebot", "Angebote")} anzeigen`,
-      );
-    sections.push(
-      h(
-        "details",
-        { class: "zimport__details" },
-        h("summary", null, icon("sell", "icon zimport__mark"), "Gelesene Angebote ansehen"),
-        h("ul", { class: "zimport__list" }, ...leaflet.offers.slice(0, PREVIEW).map(offerRow)),
-        more,
-        moreButton,
-      ),
-    );
     replaceChildren(
       body,
       h("h3", { class: "zimport__title" }, `${name}-Prospekt`),
@@ -440,6 +415,7 @@ export function mountLeafletPanel(root: HTMLElement, options: PanelOptions): Lea
     } catch (error) {
       console.error(error);
     }
+    options.onChange(leaflets);
     render();
   }
 
@@ -448,6 +424,9 @@ export function mountLeafletPanel(root: HTMLElement, options: PanelOptions): Lea
       if (next !== retailer) failure = "";
       retailer = next;
       render();
+      if (!loaded) void load();
+    },
+    load() {
       if (!loaded) void load();
     },
   };

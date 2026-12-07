@@ -270,6 +270,25 @@ describe("sheet layout", () => {
 describe("sheetSource", () => {
   const picture: PdfImage = { data: jpeg(322, 322), width: 322, height: 322, components: 3 };
 
+  it("says which leaflet an offer is from and whose its second price is", () => {
+    const fromLeaflet = (n: number, leaflet: NonNullable<Offer["leaflet"]>) =>
+      item(n, { title: "", subtitle: `Artikel ${String(n)}`, leaflet });
+    const items = [
+      item(1),
+      fromLeaflet(2, { retailer: "rewe", page: 12 }),
+      fromLeaflet(3, { retailer: "netto", page: 7, appPrice: "0.89" }),
+      fromLeaflet(4, { retailer: "netto", page: 8, paybackPrice: "0.79", permanent: true }),
+    ];
+    for (const layout of ["kacheln", "liste"] as const) {
+      const source = sheetSource(options(items, { layout, split: false }), new Map());
+      expect(source).toContain("(REWE, Prospekt S. 12)");
+      expect(source).toContain("(Netto, Prospekt S. 7)");
+      expect(source).toContain("(Dauerhaft im Sortiment)");
+      expect(source).toContain(layout === "kacheln" ? "(mit Netto-App)" : "(App)");
+      expect(source).toContain(layout === "kacheln" ? "(mit PAYBACK)" : "(PAYBACK)");
+    }
+  });
+
   it("is a PDF with the texts and only the pictures that are drawn", () => {
     const items = [item(1), item(2, { salesFrom: "2026-11-19" }), text(1, "Brot (frisch)")];
     const [first] = sheetPictures(items, "kacheln");

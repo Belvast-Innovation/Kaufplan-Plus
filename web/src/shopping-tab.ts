@@ -43,6 +43,7 @@ import {
   addText,
   clearList,
   groupItems,
+  groupSources,
   hasOffer,
   isFull,
   itemStatus,
@@ -60,6 +61,7 @@ import {
   setNote,
   setQuantity,
   setStore,
+  type ItemSource,
   type Layout,
   type ListItem,
   type ShoppingList,
@@ -68,6 +70,7 @@ import {
 import { loadPdfImages } from "./export/jpeg";
 import { browserRecords } from "./prospekt/idb";
 import { RETAILER_NAMES } from "./prospekt/leaflet";
+import { leafletOffers } from "./prospekt/offers";
 import { mountLeafletPanel } from "./prospekt/panel";
 import { RETAILERS, type Retailer } from "./prospekt/parse";
 import { sheetPageCount, sheetPdf, sheetPictures, type SheetOptions } from "./export/sheet";
@@ -235,11 +238,13 @@ export function mountShopping(root: HTMLElement, ctx: ShoppingContext): Shopping
   let stored = true;
   let index: OfferIndex | null | undefined;
   let catalog: OfferCatalog | undefined;
-  let offers: Offer[] | null = null;
+  let kauflandOffers: Offer[] | null = null;
   let offersFor: string | null = null;
   let byKey: Map<string, Offer> | null = null;
   let view: View = list.items.length ? "zettel" : "angebote";
   let source: Source = "kaufland";
+  /** The offers of the imported leaflets, as the panel reports them. */
+  const leaflets = new Map<Retailer, { offers: Offer[]; byKey: Map<string, Offer> }>();
   let choosing = list.store === null;
   let shown = PAGE_SIZE;
   let confirmClear = false;
@@ -292,6 +297,12 @@ export function mountShopping(root: HTMLElement, ctx: ShoppingContext): Shopping
   viewSwitch.field.classList.add("zviews");
   const sourceSwitch = segmented<Source>("Händler", "zettel-source", (value) => {
     source = value;
+    // Weeks and categories differ from retailer to retailer; the search words stay.
+    filter.department = null;
+    filter.group = null;
+    filter.week = null;
+    filter.start = null;
+    shown = PAGE_SIZE;
     render();
   });
   sourceSwitch.field.classList.add("zviews");
@@ -302,6 +313,14 @@ export function mountShopping(root: HTMLElement, ctx: ShoppingContext): Shopping
     importer: async () => (await import("./prospekt/import")).importLeaflet,
     onRetailer: (retailer) => {
       source = retailer;
+      render();
+    },
+    onChange: (kept) => {
+      leaflets.clear();
+      for (const [retailer, leaflet] of kept) {
+        const read = leafletOffers(leaflet);
+        leaflets.set(retailer, { offers: read, byKey: new Map(read.map((o) => [o.key, o])) });
+      }
       render();
     },
   });
@@ -501,8 +520,8 @@ export function mountShopping(root: HTMLElement, ctx: ShoppingContext): Shopping
     viewSwitch.field,
     sourceSwitch.field,
     storeCard,
-    offersView,
     leafletRoot,
+    offersView,
     listView,
   );
 
@@ -683,7 +702,14 @@ export function mountShopping(root: HTMLElement, ctx: ShoppingContext): Shopping
 
   function renderOffers(): void {
     const day = today();
-    if (!list.store) {
+    const leaflet = source === "kaufland" ? null : source;
+    const offers = leaflet ? (leaflets.get(leaflet)?.offers ?? null) : kauflandOffers;
+    // Card prices and multi-buy offers are Kaufland's; a leaflet's offers are not filtered by them.
+    cardSwitch.hidden = leaflet !== null;
+    multiSwitch.hidden = leaflet !== null;
+    const applied = (): OfferFilter =>
+      leaflet ? { ...filter, card: false, multiBuy: false } : filter;
+    if (!leaflet && !list.store) {
       offersStatus.text.textContent = "Wähle oben eine Filiale, um ihre Angebote zu sehen.";
       offersAge.box.hidden = true;
       replaceChildren(offerGrid);
@@ -715,7 +741,7 @@ export function mountShopping(root: HTMLElement, ctx: ShoppingContext): Shopping
       OFFER_SORTS.map((value) => ({ value, label: SORT_LABELS[value] })),
       filter.sort,
     );
-    const counts = departmentCounts(offers, filter, day);
+    const counts = departmentCounts(offers, applied(), day);
     if (filter.department !== null && !counts.some((c) => c.department === filter.department)) {
       filter.department = null;
     }
@@ -735,7 +761,7 @@ export function mountShopping(root: HTMLElement, ctx: ShoppingContext): Shopping
     ];
     departmentSelect.setOptions(options, filter.department ?? ALL_DEPARTMENTS);
 
-    const groups = groupCounts(offers, filter, day);
+    const groups = groupCounts(offers, applied(), day);
     if (filter.group !== null && !groups.some((g) => g.group === filter.group)) filter.group = null;
     // One group only would be the same choice as "Alle".
     groupField.hidden = groups.length < 2;
@@ -760,17 +786,22 @@ export function mountShopping(root: HTMLElement, ctx: ShoppingContext): Shopping
       ),
     );
 
-    const found = filterOffers(offers, filter, day);
+    const found = filterOffers(offers, applied(), day);
     const week = weeks.find((w) => w.monday === filter.week);
     const when = filter.start
       ? `, gültig ab ${weekdayShort(filter.start)}, ${formatDate(filter.start)}`
       : week
         ? `, gültig ${formatRange(week.from, week.to)}`
         : "";
+    const where = leaflet
+      ? `aus dem ${RETAILER_NAMES[leaflet]}-Prospekt`
+      : `in ${list.store?.name ?? ""}`;
+    offersStatus.box.classList.remove("banner--error");
     offersStatus.text.textContent = found.length
-      ? `${String(found.length)} ${found.length === 1 ? "Angebot" : "Angebote"} in ${list.store.name}${when}.`
+      ? `${String(found.length)} ${found.length === 1 ? "Angebot" : "Angebote"} ${where}${when}.` +
+        (leaflet ? " Aus dem Prospekt gelesen, ohne Gewähr." : "")
       : "Keine Angebote für diese Auswahl.";
-    offersAge.box.hidden = !catalog;
+    offersAge.box.hidden = !catalog || leaflet !== null;
     if (catalog)
       offersAge.text.textContent = `Stand der Angebote: ${formatStamp(catalog.generatedAt)}`;
     const full = isFull(list);
@@ -785,7 +816,12 @@ export function mountShopping(root: HTMLElement, ctx: ShoppingContext): Shopping
 
   function renderList(): void {
     const day = today();
-    const current = offersFor === list.store?.id ? byKey : null;
+    const kaufland = offersFor === list.store?.id ? byKey : null;
+    // An entry is compared with the offers it is from: the store's, or its retailer's leaflet.
+    const currentOf = (item: ListItem): ReadonlyMap<string, Offer> | null => {
+      const retailer = item.offer?.leaflet?.retailer;
+      return retailer ? (leaflets.get(retailer)?.byKey ?? null) : kaufland;
+    };
     const count = list.items.length;
     layoutSwitch.set(
       LAYOUTS.map((value) => ({ value, label: LAYOUT_LABELS[value] })),
@@ -847,7 +883,7 @@ export function mountShopping(root: HTMLElement, ctx: ShoppingContext): Shopping
     storageNote.textContent = stored
       ? "Der Zettel wird nur in diesem Browser gespeichert, nicht auf einem Server."
       : "Dieser Browser erlaubt kein Speichern: Der Zettel geht beim Schließen der Seite verloren.";
-    const statuses = list.items.map((item) => itemStatus(item, current, day));
+    const statuses = list.items.map((item) => itemStatus(item, currentOf(item), day));
     const stale = statuses.filter((s) => s.kind !== "ok").length;
     listStatus.text.textContent =
       count === 0
@@ -858,7 +894,7 @@ export function mountShopping(root: HTMLElement, ctx: ShoppingContext): Shopping
     const statusOf = new Map(
       list.items.map((item, i) => [item.id, statuses[i] ?? { kind: "ok" as const }]),
     );
-    const departments = (items: readonly ListItem[]) =>
+    const byDepartment = (items: readonly ListItem[]) =>
       groupItems(items).map((group) =>
         h(
           "section",
@@ -873,6 +909,33 @@ export function mountShopping(root: HTMLElement, ctx: ShoppingContext): Shopping
           ),
         ),
       );
+    const sourceTitle = (from: Exclude<ItemSource, null>): string =>
+      from === "kaufland"
+        ? `Kaufland${list.store ? ` ${list.store.name}` : ""}`
+        : `${RETAILER_NAMES[from]} (Prospekt)`;
+    // Offers of several retailers: a section each, the categories within; one retailer needs none.
+    const departments = (items: readonly ListItem[]) => {
+      const sources = groupSources(items);
+      if (sources.filter((group) => group.source !== null).length < 2) return byDepartment(items);
+      return sources.flatMap((group) =>
+        group.source === null
+          ? byDepartment(group.items)
+          : [
+              h(
+                "section",
+                { class: "zsource" },
+                h(
+                  "h4",
+                  { class: "zsource__title" },
+                  icon("storefront"),
+                  sourceTitle(group.source),
+                  h("span", { class: "zgroup__count" }, String(group.items.length)),
+                ),
+                ...byDepartment(group.items),
+              ),
+            ],
+      );
+    };
     // One trip: its days on top of the list. Several (two weeks): a section each, as printed.
     const { trips, other } = planTrips(list.items, day);
     const tripNote = (trip: Trip) =>
@@ -942,11 +1005,11 @@ export function mountShopping(root: HTMLElement, ctx: ShoppingContext): Shopping
     storeCard.hidden = leaflet !== null;
     missing.box.hidden = index !== null || leaflet !== null;
     renderStore();
-    offersView.hidden = view !== "angebote" || leaflet !== null || index === null;
+    offersView.hidden = view !== "angebote" || (leaflet ? !leaflets.has(leaflet) : index === null);
     leafletRoot.hidden = leaflet === null;
     listView.hidden = view !== "zettel";
     if (leaflet) leafletPanel.show(leaflet);
-    else if (view === "angebote") renderOffers();
+    if (view === "angebote") renderOffers();
     else renderList();
     renderPrint();
   }
@@ -954,7 +1017,7 @@ export function mountShopping(root: HTMLElement, ctx: ShoppingContext): Shopping
   // ---------- Loading ----------
   async function loadOffers(): Promise<void> {
     const store = list.store;
-    offers = null;
+    kauflandOffers = null;
     byKey = null;
     offersFor = null;
     shown = PAGE_SIZE;
@@ -966,8 +1029,8 @@ export function mountShopping(root: HTMLElement, ctx: ShoppingContext): Shopping
       catalog ??= await loadOfferCatalog(ctx.base);
       const file = await loadStoreFile(ctx.base, store.id);
       if (list.store?.id !== store.id) return; // another store was chosen meanwhile
-      offers = storeOffers(catalog, file);
-      byKey = new Map(offers.map((offer) => [offer.key, offer]));
+      kauflandOffers = storeOffers(catalog, file);
+      byKey = new Map(kauflandOffers.map((offer) => [offer.key, offer]));
       offersFor = store.id;
       render();
     } catch (error) {
@@ -982,6 +1045,7 @@ export function mountShopping(root: HTMLElement, ctx: ShoppingContext): Shopping
 
   async function start(): Promise<void> {
     render();
+    leafletPanel.load();
     try {
       index = await loadOfferIndex(ctx.base);
     } catch (error) {

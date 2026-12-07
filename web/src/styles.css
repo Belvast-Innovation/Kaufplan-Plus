@@ -4373,3 +4373,57 @@ button.zoffer__stores {
   font-weight: 500;
   white-space: nowrap;
 }
+
+/* Offers of an imported leaflet. */
+.zimport + .zview,
+.zview > .zimport {
+  margin-bottom: 16px;
+}
+
+.zoffer__doubt {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 0 var(--shape-md) var(--shape-md) 0;
+  background: #ffdea3; /* on the white picture in both schemes */
+  color: #261900;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  line-height: 24px;
+}
+
+.zoffer__doubt:first-child {
+  border-radius: var(--shape-md) 0 var(--shape-md) 0;
+}
+
+.zitem__status--doubt {
+  color: var(--caution);
+}
+
+/* The list by retailer: a heading above the categories of each. */
+.zsource + .zsource,
+.zsource + .zgroup {
+  margin-top: 24px;
+}
+
+.zsource__title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 8px;
+  padding-bottom: 6px;
+  border-bottom: 2px solid var(--md-outline-variant);
+  font-size: 1rem;
+  font-weight: 600;
+  line-height: 1.5rem;
+}
+
+.zsource__title .icon {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  color: var(--md-primary);
+}
+
+.ztrip__when + .zsource {
+  margin-top: 16px;
+}

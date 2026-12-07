@@ -46,11 +46,13 @@ function setup(importFile: ImportFile, records: Records | null = memory()) {
   const root = document.createElement("div");
   document.body.append(root);
   const onRetailer = vi.fn();
+  const onChange = vi.fn();
   const panel = mountLeafletPanel(root, {
     records,
     today: () => TODAY,
     importer: () => Promise.resolve(importFile),
     onRetailer,
+    onChange,
   });
   const choose = async (): Promise<void> => {
     const input = root.querySelector<HTMLInputElement>("input[type=file]");
@@ -63,7 +65,7 @@ function setup(importFile: ImportFile, records: Records | null = memory()) {
     await settle();
   };
   const text = (selector: string): string => root.querySelector(selector)?.textContent ?? "";
-  return { root, panel, onRetailer, choose, text };
+  return { root, panel, onRetailer, onChange, choose, text };
 }
 
 beforeEach(() => {
@@ -87,15 +89,14 @@ describe("the import panel", () => {
       [offer("rewe", "Nudelhof Bandnudeln", { unit: "je 500-g-Pckg." }), offer("rewe", "Senf")],
       "rewe_2026_wk50_840183.pdf",
     );
-    const { panel, choose, text, root } = setup(() => Promise.resolve(read), records);
+    const { panel, choose, text, root, onChange } = setup(() => Promise.resolve(read), records);
     panel.show("rewe");
     await choose();
+    expect(onChange).toHaveBeenLastCalledWith(new Map([["rewe", read]]));
     expect(text(".zimport__title")).toBe("REWE-Prospekt");
     expect(text(".zimport__facts")).toBe(
       "2 Angebote · gültig 07.12.–12.12.2026 · Markt 840183 · importiert am 08.12.2026",
     );
-    expect(text(".zimport__list")).toContain("Nudelhof Bandnudeln · je 500-g-Pckg.");
-    expect(text(".zimport__list")).toContain("1,29\u00a0€");
     expect(root.querySelector(".zimport__details--check")).toBeNull();
     expect(records.values.get("rewe")).toEqual(read);
   });
@@ -194,12 +195,19 @@ describe("the import panel", () => {
 
   it("brings stored leaflets back and removes one on request", async () => {
     const records = memory([leaflet("netto", [offer("netto", "Landbrot")])]);
-    const { panel, text, root } = setup(() => Promise.reject(new Error("unused")), records);
-    panel.show("netto");
+    const { panel, text, root, onChange } = setup(
+      () => Promise.reject(new Error("unused")),
+      records,
+    );
+    panel.load();
     await settle();
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange.mock.calls[0]?.[0]).toEqual(new Map(records.values));
+    panel.show("netto");
     expect(text(".zimport__facts")).toContain("1 Angebot ·");
     root.querySelector<HTMLButtonElement>("[data-action=remove]")?.click();
     await settle();
+    expect(onChange).toHaveBeenLastCalledWith(new Map());
     expect(text(".zimport__title")).toBe("Netto-Prospekt importieren");
     expect(records.values.size).toBe(0);
   });
@@ -210,19 +218,6 @@ describe("the import panel", () => {
     panel.show("rewe");
     await choose();
     expect(root.textContent).toContain("Dein Browser speichert den Prospekt nicht");
-  });
-
-  it("lists further offers on request", async () => {
-    const many = Array.from({ length: 35 }, (_, i) => offer("rewe", `Artikel ${String(i + 1)}`));
-    const { panel, choose, root } = setup(() => Promise.resolve(leaflet("rewe", many)));
-    panel.show("rewe");
-    await choose();
-    expect(root.textContent).not.toContain("Artikel 35");
-    const more = [...root.querySelectorAll("button")].find((b) =>
-      b.textContent.includes("Weitere 5 Angebote"),
-    );
-    more?.click();
-    expect(root.textContent).toContain("Artikel 35");
   });
 });
 
