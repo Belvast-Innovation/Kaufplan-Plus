@@ -26,6 +26,8 @@ export interface PlacedImage {
   pixelHeight: number;
   /** What the image looks like, where that was looked up: two images alike have the same. */
   print?: string;
+  /** Drawn in a group that is multiplied into the page: its white shows what lies below. */
+  multiplied?: boolean;
 }
 
 export interface PageImages {
@@ -44,6 +46,8 @@ export interface Area {
   y0: number;
   x1: number;
   y1: number;
+  /** The offer's text is set on it: a photograph like that is a backdrop, not a packet. */
+  under?: boolean;
 }
 
 /** The picture of one offer. */
@@ -59,6 +63,8 @@ export interface Picture extends Area {
 }
 
 const MIN_SIDE = 25; // smaller images are icons and seals
+const SAME_SIZE = 1.5; // two products of one offer differ by no more than this in width or height
+const LARGE_SHARE = 0.5; // up to this, it may be the photograph of the one offer set on it
 const MAX_SHARE = 0.35; // an image over more of the page than this is a background
 const REPEATS = 3; // an image drawn in so many places is a logo or a sticker
 const REACH = 60; // how far from its offer's text a picture may stand,
@@ -66,6 +72,7 @@ const REACH_SHARE = 0.75; // … and not further than this much of its longer si
 const CLEAR_MARGIN = 15; // the next offer must be this much further away,
 const CLEAR_SHARE = 0.3; // … and this much of the picture's own distance
 const OVERLAP_MARGIN = 5; // the margin for an image the offer's text lies on
+const UNDER = 0.25; // so much of the text lies on the image: the text is set on it
 const COVERED = 0.6; // of two texts on one image, the image belongs to the one it lies behind
 const BELOW = 3; // a picture below its text is unusual: such a gap counts this much more,
 const BELOW_BASE = 20; // … on top of this
@@ -140,6 +147,20 @@ interface Fit {
   family: Family;
   gap: number;
   cover: number;
+}
+
+/** Two images of about the same width and height. */
+function sized(a: PlacedImage, b: PlacedImage): boolean {
+  const alike = (m: number, n: number): boolean => Math.max(m, n) <= Math.min(m, n) * SAME_SIZE;
+  return alike(a.x1 - a.x0, b.x1 - b.x0) && alike(a.y1 - a.y0, b.y1 - b.y0);
+}
+
+/** An image an offer may show. */
+interface Near {
+  image: PlacedImage;
+  gap: number;
+  /** Wholly to the left or right of the offer's text. */
+  beside: boolean;
 }
 
 interface Candidate {
@@ -235,6 +256,7 @@ export function choosePictures(
     frame(key) || (spots.get(key) ?? 0) >= REPEATS || (owners.get(key)?.size ?? 0) > 1;
 
   const candidates: Candidate[] = [];
+  const spare: { page: PageImages; image: PlacedImage; family: Family }[] = [];
   for (const page of pages) {
     const families = new Map<string, Family>();
     const parents = new Set(
@@ -268,7 +290,19 @@ export function choosePictures(
       seen.add(place);
       if (!candidateSize(image)) continue;
       // The photograph of a page with a single offer is that offer's picture.
-      if (families.size > 1 && area(image) > pageArea * MAX_SHARE) continue;
+      const share = area(image) / pageArea;
+      if (families.size > 1 && share > MAX_SHARE) {
+        // A photograph over a good part of the page may show the one offer whose text is set
+        // on it: kept for an offer that has no other picture.
+        const on = [...families.values()].filter((family) =>
+          family.boxes.some((box) => cover(image, box) >= COVERED),
+        );
+        const [only] = on;
+        if (share <= LARGE_SHARE && on.length === 1 && only) {
+          spare.push({ page, image, family: only });
+        }
+        continue;
+      }
       const fits = [...families.values()]
         .map((family) => ({
           family,
@@ -371,22 +405,25 @@ export function choosePictures(
       const place = placeKey(image);
       layers.set(place, [...(layers.get(place) ?? []), image]);
     }
-    const near = new Map<Family, { image: PlacedImage; gap: number }[]>();
+    const near = new Map<Family, Near[]>();
     for (const candidate of open) {
       const [only] = candidate.claims;
       if (candidate.page !== page || candidate.claims.length !== 1 || !only) continue;
+      const { image } = candidate;
       near.set(only.family, [
         ...(near.get(only.family) ?? []),
-        { image: candidate.image, gap: only.gap },
+        {
+          image,
+          gap: only.gap,
+          beside: only.family.boxes.every(
+            (box) => image.x1 <= box.x || image.x0 >= box.x + box.width,
+          ),
+        },
       ]);
     }
     // On a page with a single offer the page's photograph may be its picture: a packet first.
     const large = (image: PlacedImage): boolean =>
       area(image) > page.width * page.height * MAX_SHARE;
-    interface Near {
-      image: PlacedImage;
-      gap: number;
-    }
     const rank = (c: Near): number => Math.round(c.gap / STEP);
     /** The nearest of the images and what touches it: a bottle may be drawn in pieces. */
     const grouped = (from: readonly Near[]): Near[] => {
@@ -398,26 +435,36 @@ export function choosePictures(
           area(b.image) - area(a.image),
       );
       if (!best) return [];
-      const group = [best];
-      for (let grew = true; grew;) {
-        grew = false;
-        for (const candidate of rest) {
-          if (group.includes(candidate)) continue;
-          // A decoration at an angle touches a product; a sausage at an angle lies on its paper.
-          const alike = turned(candidate.image) === turned(best.image);
-          const joins = (member: Near): boolean =>
-            alike
-              ? touching(member.image, candidate.image)
-              : within(candidate.image, member.image) >= LYING_ON;
-          if (group.some(joins)) {
-            group.push(candidate);
-            grew = true;
+      // A decoration at an angle touches a product; a sausage at an angle lies on its paper.
+      const grow = (skip: (candidate: Near) => boolean): Near[] => {
+        const group = [best];
+        for (let grew = true; grew;) {
+          grew = false;
+          for (const candidate of rest) {
+            if (group.includes(candidate) || skip(candidate)) continue;
+            const alike = turned(candidate.image) === turned(best.image);
+            const joins = (member: Near): boolean =>
+              alike
+                ? touching(member.image, candidate.image)
+                : within(candidate.image, member.image) >= LYING_ON;
+            if (group.some(joins)) {
+              group.push(candidate);
+              grew = true;
+            }
           }
         }
-      }
-      return group;
+        return group;
+      };
+      // Beside the text stands the second of two products, which is of the size of the first,
+      // or something else: a seal, or what the next offer sells. That is left out, unless a
+      // piece of the product is only reached by way of it.
+      const apart = (candidate: Near): boolean =>
+        candidate.beside && !best.beside && !sized(candidate.image, best.image);
+      const all = grow(() => false);
+      const core = grow(apart);
+      return all.every((member) => apart(member) || core.includes(member)) ? core : all;
     };
-    const drawn = (group: readonly Near[]): Area | undefined => {
+    const drawn = (group: readonly Near[], family: Family): Area | undefined => {
       const images = group
         .flatMap((member) => layers.get(placeKey(member.image)) ?? [member.image])
         .filter((image) => !furniture(keyOf(page, image)))
@@ -429,8 +476,16 @@ export function choosePictures(
         y0: Math.max(0, Math.min(...images.map((i) => i.y0))),
         x1: Math.min(page.width, Math.max(...images.map((i) => i.x1))),
         y1: Math.min(page.height, Math.max(...images.map((i) => i.y1))),
+        ...(images.some((image) => family.boxes.some((box) => cover(image, box) >= UNDER)) && {
+          under: true,
+        }),
       };
     };
+    // What has no picture of its own gets the photograph it is set on.
+    for (const { image, family } of spare.filter((kept) => kept.page === page)) {
+      if (near.has(family) || furniture(keyOf(page, image))) continue;
+      near.set(family, [{ image, gap: 0, beside: false }]);
+    }
     for (const [family, found] of near) {
       // A product stands in front of the photograph it lies on: that one is its backdrop.
       const backdrops = found.filter((back) =>
@@ -462,7 +517,7 @@ export function choosePictures(
         left = left.filter((near) => !next.includes(near));
         add(next);
       }
-      const [first, ...others] = choices.flatMap((choice) => drawn(choice) ?? []);
+      const [first, ...others] = choices.flatMap((choice) => drawn(choice, family) ?? []);
       if (!first) continue;
       for (const offer of family.offers) {
         pictures.push({

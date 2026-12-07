@@ -67,7 +67,7 @@ export interface OpenLeaflet {
 
 type Matrix = [number, number, number, number, number, number];
 
-const multiply = (m: Matrix, n: Matrix): Matrix => [
+const product = (m: Matrix, n: Matrix): Matrix => [
   m[0] * n[0] + m[2] * n[1],
   m[1] * n[0] + m[3] * n[1],
   m[0] * n[2] + m[2] * n[3],
@@ -94,19 +94,34 @@ function placedImages(fns: ArrayLike<number>, args: ArrayLike<unknown>): Named[]
   let blended = false;
   // Inside the group that draws a soft mask, images say where to cut: they show nothing.
   let mask = false;
-  const stack: { matrix: Matrix; blended: boolean; mask: boolean }[] = [];
+  // A group multiplied into the page holds a product on white, for its shadow: the product
+  // itself is drawn again on top, cut out.
+  let multiply = false;
+  let multiplied = false;
+  interface State {
+    matrix: Matrix;
+    blended: boolean;
+    mask: boolean;
+    multiply: boolean;
+    multiplied: boolean;
+  }
+  const stack: State[] = [];
+  const keep = (): void => {
+    stack.push({ matrix, blended, mask, multiply, multiplied });
+  };
   const restore = (): void => {
     const state = stack.pop();
-    if (state) ({ matrix, blended, mask } = state);
+    if (state) ({ matrix, blended, mask, multiply, multiplied } = state);
   };
   const images: Named[] = [];
   for (let i = 0; i < fns.length; i++) {
     const fn = fns[i];
     const arg = (args[i] ?? []) as unknown[];
     if (fn === OPS.save) {
-      stack.push({ matrix, blended, mask });
+      keep();
     } else if (fn === OPS.beginGroup) {
-      stack.push({ matrix, blended, mask });
+      keep();
+      if (multiply) multiplied = true;
       const group = arg[0];
       if (typeof group === "object" && group !== null && "smask" in group && group.smask) {
         mask = true;
@@ -117,14 +132,15 @@ function placedImages(fns: ArrayLike<number>, args: ArrayLike<unknown>): Named[]
       for (const entry of Array.isArray(arg[0]) ? (arg[0] as unknown[]) : []) {
         if (Array.isArray(entry) && entry[0] === "BM") {
           blended = entry[1] !== "source-over" && entry[1] !== "normal";
+          multiply = entry[1] === "multiply";
         }
       }
     } else if (fn === OPS.transform) {
       const by = isMatrix(arg) ? arg : isMatrix(arg[0]) ? arg[0] : undefined;
-      if (by) matrix = multiply(matrix, Array.from(by) as Matrix);
+      if (by) matrix = product(matrix, Array.from(by) as Matrix);
     } else if (fn === OPS.paintFormXObjectBegin) {
-      stack.push({ matrix, blended, mask });
-      if (isMatrix(arg[0])) matrix = multiply(matrix, Array.from(arg[0]) as Matrix);
+      keep();
+      if (isMatrix(arg[0])) matrix = product(matrix, Array.from(arg[0]) as Matrix);
     } else if (fn === OPS.paintImageXObject && !blended && !mask) {
       const [id, pixelWidth, pixelHeight] = arg;
       if (typeof id !== "string" || typeof pixelWidth !== "number") continue;
@@ -145,6 +161,7 @@ function placedImages(fns: ArrayLike<number>, args: ArrayLike<unknown>): Named[]
         y1: round(Math.max(...ys)),
         pixelWidth,
         pixelHeight,
+        ...(multiplied && { multiplied }),
       });
     }
   }
@@ -282,6 +299,30 @@ async function printOf(page: PDFPageProxy, id: string): Promise<string | undefin
   return print;
 }
 
+const SQUARE_FROM = 0.6; // a photograph at least this wide for its height is cut to a square
+
+/**
+ * The middle of a photograph, as a square: a tile is square, and a photograph shown whole has
+ * bars of white beside it that a cut-out does not have. Only for a photograph the offer's text
+ * is set on: a packet that fills its rectangle is shown whole. A banner is left as it is.
+ */
+function squared(canvas: HTMLCanvasElement): HTMLCanvasElement {
+  const side = Math.min(canvas.width, canvas.height);
+  const longer = Math.max(canvas.width, canvas.height);
+  if (side === longer || side < longer * SQUARE_FROM) return canvas;
+  const square = document.createElement("canvas");
+  square.width = side;
+  square.height = side;
+  const context = square.getContext("2d");
+  if (!context) return canvas;
+  context.drawImage(
+    canvas,
+    -Math.round((canvas.width - side) / 2),
+    -Math.round((canvas.height - side) / 2),
+  );
+  return square;
+}
+
 /** One picture as a JPEG on white, from the image objects of its page. */
 async function drawArea(
   page: PDFPageProxy,
@@ -305,12 +346,17 @@ async function drawArea(
     // pdf.js may have scaled a large image down: its real size counts.
     const placed = { ...image, pixelWidth: found.width, pixelHeight: found.height };
     context.setTransform(...canvasTransform(placed, picture, scale));
+    // On white, as on the page: its white leaves what was drawn before as it is.
+    context.globalCompositeOperation = image.multiplied ? "multiply" : "source-over";
     context.drawImage(found.source, 0, 0);
     drawn++;
   }
   const look = drawn === 0 ? undefined : lookOf(context, width, height);
   if (!look) return undefined;
-  const url = canvas.toDataURL("image/jpeg", JPEG_QUALITY);
+  const url = (look === "photograph" && picture.under ? squared(canvas) : canvas).toDataURL(
+    "image/jpeg",
+    JPEG_QUALITY,
+  );
   return isPicture(url) ? { url, look } : undefined;
 }
 

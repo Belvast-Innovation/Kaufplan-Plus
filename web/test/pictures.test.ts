@@ -65,6 +65,42 @@ describe("choosePictures", () => {
     expect(right).toMatchObject({ offer: 1, x0: 350 });
   });
 
+  it("leaves out what stands beside the text and is not of the product's size", () => {
+    const offers = [offer("Quux Trauben", 200, 100), offer("Xyzzy Saft", 450, 600)];
+    const grapes = image(190, 145, 330, 260);
+    const [seal] = choosePictures([page([grapes, image(130, 120, 189, 250)])], offers);
+    expect(seal).toMatchObject({ offer: 0, x0: 190, x1: 330 });
+    expect(seal?.images).toHaveLength(1);
+    // The second of two packets is of the first one's size: both are the picture.
+    const [twins] = choosePictures(
+      [page([image(190, 145, 260, 260), image(119, 100, 189, 215)])],
+      offers,
+    );
+    expect(twins).toMatchObject({ offer: 0, x0: 119, x1: 260 });
+    // A piece of the product that is only reached by way of what stands beside the text.
+    const [bridged] = choosePictures(
+      [page([image(200, 139, 320, 260), image(172, 120, 199, 250), image(90, 139, 171, 260)])],
+      offers,
+    );
+    expect(bridged?.images).toHaveLength(3);
+  });
+
+  it("gives an offer without a picture the large photograph its text is set on", () => {
+    const offers = [offer("Quux Himbeeren", 50, 300), offer("Xyzzy Saft", 460, 100)];
+    const photograph = image(0, 280, 450, 700); // 39 % of the page
+    const juice = image(460, 145, 560, 260);
+    const pictures = choosePictures([page([photograph, juice])], offers);
+    expect(pictures).toHaveLength(2);
+    expect(pictures.find((p) => p.offer === 0)).toMatchObject({ x0: 0, x1: 450, under: true });
+    expect(pictures.find((p) => p.offer === 1)?.under).toBeUndefined();
+    // Not when the offer has a packet of its own, nor when two texts are set on it.
+    const packet = image(60, 345, 140, 440);
+    const own = choosePictures([page([photograph, juice, packet])], offers);
+    expect(own.find((p) => p.offer === 0)).toMatchObject({ x0: 60, x1: 140 });
+    const both = [...offers, offer("Plugh Kiwi", 250, 300)];
+    expect(choosePictures([page([photograph, juice])], both).map((p) => p.offer)).toEqual([1]);
+  });
+
   it("leaves out icons, backgrounds and what stands far from any text", () => {
     const offers = [offer("Quux Kekse", 50, 100), offer("Xyzzy Saft", 450, 700)];
     const pictures = choosePictures(
