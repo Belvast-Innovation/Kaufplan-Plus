@@ -603,6 +603,92 @@ describe("Netto's other prices", () => {
   });
 });
 
+describe("what Netto's stores do not sell", () => {
+  const week = frag(169, 769, 16, NAME, "Montag 07.12. – Samstag 12.12.26");
+  const bread = nettoTile(26, 520, ["Landbrot"], ["1000 g"], "1.29");
+  const sauna = nettoTile(318, 520, ["Gartensauna Fichte"], ["ca. 2 x 2 m"], "999.00");
+  const names = (pages: LeafletPage[]) => {
+    const result = parseLeaflet(pages, "netto");
+    return {
+      names: result.offers.map((o) => o.name),
+      skippedPages: result.skippedPages,
+      onlineOnly: result.onlineOnly,
+      unparsed: result.unparsed,
+    };
+  };
+
+  it("leaves out a page headed with the online shop's address", () => {
+    const shop = [week, frag(445, 768, 16, NAME, "netto-online.de"), ...sauna];
+    expect(names([page([week, ...bread], 1), page(shop, 2)])).toEqual({
+      names: ["Landbrot"],
+      skippedPages: [2],
+      onlineOnly: 0,
+      unparsed: [],
+    });
+  });
+
+  it("leaves out a page of the travel agency, prices without a product included", () => {
+    const travel = [
+      frag(226, 769, 16, NAME, "netto-reisen.de"),
+      frag(400, 60, 85, NAME, "179."),
+      frag(500, 90, 49.3, NAME, "–"),
+    ];
+    expect(names([page(travel)])).toEqual({
+      names: [],
+      skippedPages: [1],
+      onlineOnly: 0,
+      unparsed: [],
+    });
+  });
+
+  it("leaves out a page by its heading", () => {
+    const heading = (text: string) => frag(5, 784, 6, "DejaVuSans", `<<page-section>>${text}<</>>`);
+    expect(names([page([heading("Online"), ...sauna])]).skippedPages).toEqual([1]);
+    expect(names([page([heading("Reise"), ...sauna])]).skippedPages).toEqual([1]);
+    expect(names([page([heading("Onlineshop-Knüller"), ...sauna])]).names).toEqual([
+      "Gartensauna Fichte",
+    ]);
+  });
+
+  it("keeps a page whose stickers print the shop's address small", () => {
+    const sticker = frag(301, 308, 11.5, NAME, "netto-online.de");
+    expect(names([page([week, sticker, ...bread])])).toMatchObject({
+      names: ["Landbrot"],
+      skippedPages: [],
+    });
+  });
+
+  it("leaves out the offer under an online-only banner, not its neighbour", () => {
+    // The banner stands high above its offer's text and nearer to the neighbour's price.
+    const banner = frag(330, 640, 17.3, NAME, "ONLINE-KRACHER");
+    const biscuits = nettoTile(250, 660, ["Butterkekse"], ["200 g"], "0.99");
+    expect(names([page([week, banner, ...biscuits, ...sauna])])).toEqual({
+      names: ["Butterkekse"],
+      skippedPages: [],
+      onlineOnly: 1,
+      unparsed: [],
+    });
+  });
+
+  it("reads a banner set in two lines", () => {
+    const banner = [frag(330, 640, 12.6, NAME, "Online-"), frag(328, 627, 12.6, NAME, "Kracher")];
+    expect(names([page([week, ...banner, ...bread, ...sauna])]).names).toEqual(["Landbrot"]);
+  });
+
+  it("keeps what the stores sell too", () => {
+    const also = [frag(330, 560, 6, NAME, "auch"), frag(330, 553, 6, NAME, "online")];
+    expect(names([page([week, ...also, ...bread, ...sauna])])).toMatchObject({
+      names: ["Landbrot", "Gartensauna Fichte"],
+      onlineOnly: 0,
+    });
+  });
+
+  it("does not look for online offers in REWE's leaflet", () => {
+    const result = parseLeaflet([page([frag(445, 768, 16, BOLD, "netto-online.de")])], "rewe");
+    expect(result.skippedPages).toEqual([]);
+  });
+});
+
 describe("Netto's validity headers", () => {
   const bread = nettoTile(26, 520, ["Landbrot"], ["1000 g"], "1.29");
   const dated = (header: string) =>

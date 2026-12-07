@@ -90,6 +90,10 @@ export interface LeafletResult {
   pages: number;
   offers: LeafletOffer[];
   unparsed: Unparsed[];
+  /** Pages left out because they advertise the retailer's online shop or travel agency. */
+  skippedPages: number[];
+  /** Offers on other pages left out because they are sold online only. */
+  onlineOnly: number;
 }
 
 // --- the retailers ---
@@ -118,6 +122,11 @@ interface Profile {
   labels: RegExp;
   unit: RegExp;
   section?: RegExp;
+  /**
+   * What is not sold in the stores: a page with `page` as a headline or `section` as its
+   * heading is left out, and so is the offer next to a `sticker` on any other page.
+   */
+  online?: { page: RegExp; section: RegExp; sticker: RegExp };
   /** Validity printed in the leaflet: the whole leaflet (`first`) or page by page. */
   validity: (text: string) => Validity | undefined;
   validityPerPage: boolean;
@@ -154,6 +163,12 @@ const PROFILES: Record<Retailer, Profile> = {
       /^(?:SPAREN|Dauertiefpreis|(?:auch|nur) online|auch|nur|online|ab|je|Aktion|PROTEIN|unverpackt|pro (?:100 ?g|kg)|bis zu|mit|ohne PAYBACK|max\. Abgabemenge.*|UVP)$/i,
     unit: new RegExp(`(?:^| )(${QUANTITY}[^()]*)`),
     section: /<<page-section>>(.+?)<<\/>>/,
+    online: {
+      page: /^netto-(?:online|reisen)\.de$/,
+      section: /^(?:Online|Reise)$/,
+      // "Online-Kracher", in one line or two; "auch online" marks what the stores sell too.
+      sticker: /^online-(?:kracher)?$/i,
+    },
     validity: (text) => {
       if (text.includes("Dauerhaft im Sortiment")) return "permanent";
       const iso = (day: string, month: string, year: string): IsoDate =>
@@ -212,6 +227,8 @@ const MIN_PRICE_SIZE = 18;
 const MIN_WHOLE_PRICE_SIZE = 20;
 const MAX_PRICE = 10000;
 const HEADER_SIZE = 12;
+const HEADLINE_SIZE = 15; // the shop's address as a page's headline; stickers print it smaller
+const ONLINE_REACH = 300; // an "online only" banner may stand this far above its offer's text
 
 const EUROS = /^(?:\d{1,4}|\d{1,3}\.\d{3})\.$/; // "3.", "1299.", "1.499."
 
@@ -849,7 +866,7 @@ function pageOffers(
   page: LeafletPage,
   retailer: Retailer,
   validity: Validity | undefined,
-): { offers: LeafletOffer[]; unparsed: Unparsed[] } {
+): { offers: LeafletOffer[]; unparsed: Unparsed[]; onlineOnly: number } {
   const profile = PROFILES[retailer];
   const used = new Set<Fragment>();
   const rows = tableRows(page.items, used, profile.labels);
@@ -1109,7 +1126,27 @@ function pageOffers(
     const text = block.lines.map((line) => line.text).join(" | ");
     unparsed.push({ page: page.page, kind: "text", text });
   });
-  return { offers, unparsed };
+
+  // An "online only" sticker marks the offer of its column, or else the nearest one.
+  const online = new Set<LeafletOffer>();
+  for (const sticker of page.items) {
+    if (!profile.online?.sticker.test(sticker.text)) continue;
+    const box = { x: sticker.x, y: sticker.y, width: sticker.width, height: sticker.size };
+    const near = offers
+      .map((offer) => ({
+        offer,
+        gap: boxGap(offer.box, box),
+        column: offer.box.x < box.x + box.width && box.x < offer.box.x + offer.box.width,
+      }))
+      .filter(({ gap }) => gap <= ONLINE_REACH)
+      .sort((a, b) => Number(b.column) - Number(a.column) || a.gap - b.gap)[0];
+    if (near) online.add(near.offer);
+  }
+  return {
+    offers: offers.filter((offer) => !online.has(offer)),
+    unparsed,
+    onlineOnly: online.size,
+  };
 }
 
 /**
@@ -1131,7 +1168,21 @@ export function parseLeaflet(pages: readonly LeafletPage[], retailer: Retailer):
   const offers: LeafletOffer[] = [];
   const unparsed: Unparsed[] = [];
   const seen = new Set<string>();
+  const skippedPages: number[] = [];
+  let onlineOnly = 0;
+  const online = profile.online;
   for (const page of pages) {
+    if (
+      online &&
+      page.items.some(
+        (item) =>
+          (item.size >= HEADLINE_SIZE && online.page.test(item.text)) ||
+          online.section.test(profile.section?.exec(item.text)?.[1]?.trim() ?? ""),
+      )
+    ) {
+      skippedPages.push(page.page);
+      continue;
+    }
     // A page without a header says nothing: the validity of the page before is not its own.
     const validity = profile.validityPerPage ? profile.validity(headerOf(page)) : whole;
     const found = pageOffers(page, retailer, validity);
@@ -1142,6 +1193,7 @@ export function parseLeaflet(pages: readonly LeafletPage[], retailer: Retailer):
       offers.push(offer);
     }
     unparsed.push(...found.unparsed);
+    onlineOnly += found.onlineOnly;
   }
-  return { retailer, pages: pages.length, offers, unparsed };
+  return { retailer, pages: pages.length, offers, unparsed, skippedPages, onlineOnly };
 }
