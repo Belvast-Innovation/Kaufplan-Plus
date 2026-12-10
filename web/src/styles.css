@@ -2876,6 +2876,8 @@ button.segment:disabled {
 }
 
 .zview[hidden],
+.zstore[hidden],
+.zimport [hidden],
 #panel-zettel .banner[hidden],
 #panel-zettel fieldset[hidden],
 .zstore__chooser[hidden] {
@@ -2992,7 +2994,11 @@ button.segment:disabled {
 
 /* View switch: two wide segments on the page background. */
 .zviews {
-  margin: 0 0 16px;
+  margin: 24px 0 16px;
+}
+
+.zviews + .zviews {
+  margin-top: 0;
 }
 
 .zviews .outlined__label {
@@ -4211,4 +4217,213 @@ button.zoffer__stores {
   .zprint {
     display: none;
   }
+}
+
+/* Leaflet import: one card that asks for the file, shows the reading, then what was read. */
+.zimport {
+  margin-top: 0;
+  padding: 20px;
+  outline: 2px dashed transparent;
+  outline-offset: -8px;
+  transition: outline-color 0.15s;
+}
+
+.zimport--over {
+  outline-color: var(--md-primary);
+}
+
+.zimport__body {
+  display: grid;
+  gap: 12px;
+}
+
+.zimport__body > * {
+  margin: 0;
+}
+
+.zimport__title {
+  font-size: 1.125rem;
+  font-weight: 500;
+  line-height: 1.5rem;
+}
+
+.zimport__steps,
+.zimport__notes {
+  display: grid;
+  gap: 6px;
+  padding-left: 1.5rem;
+  color: var(--md-on-surface-variant);
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+}
+
+.zimport__facts {
+  color: var(--md-on-surface);
+  font-size: 0.9375rem;
+}
+
+.zimport__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.zimport__progress {
+  width: 100%;
+  height: 4px;
+  border: 0;
+  border-radius: 2px;
+  background: var(--md-surface-container-high);
+  accent-color: var(--md-primary);
+  appearance: none;
+}
+
+.zimport__progress::-webkit-progress-bar {
+  border-radius: 2px;
+  background: var(--md-surface-container-high);
+}
+
+.zimport__progress::-webkit-progress-value {
+  border-radius: 2px;
+  background: var(--md-primary);
+}
+
+.zimport__progress::-moz-progress-bar {
+  border-radius: 2px;
+  background: var(--md-primary);
+}
+
+.zimport__status {
+  margin: 12px 0 0;
+  padding: 10px 14px;
+  border-radius: var(--shape-sm, 8px);
+  background: var(--md-error-container);
+  color: var(--md-on-error-container);
+  font-size: 0.875rem;
+}
+
+.zimport__details {
+  border: 1px solid var(--md-outline-variant);
+  border-radius: var(--shape-md, 12px);
+}
+
+.zimport__details > summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: inherit;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  cursor: pointer;
+  list-style: none;
+}
+
+.zimport__details > summary::-webkit-details-marker {
+  display: none;
+}
+
+.zimport__details > summary:focus-visible {
+  outline: 2px solid var(--md-primary);
+  outline-offset: 2px;
+}
+
+.zimport__details .btn {
+  margin: 0 8px 8px;
+}
+
+.zimport__mark {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  color: var(--md-on-surface-variant);
+}
+
+.zimport__details--check .zimport__mark {
+  color: var(--caution, var(--md-tertiary));
+}
+
+.zimport__list {
+  margin: 0;
+  padding: 0 14px 10px;
+  list-style: none;
+}
+
+.zimport__offer {
+  display: grid;
+  grid-template-columns: 3.25rem minmax(0, 1fr) auto;
+  gap: 8px;
+  padding: 6px 0;
+  border-top: 1px solid var(--md-outline-variant);
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+}
+
+.zimport__page,
+.zimport__unit {
+  color: var(--md-on-surface-variant);
+}
+
+.zimport__name {
+  overflow-wrap: anywhere;
+}
+
+.zimport__price {
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+/* Offers of an imported leaflet. */
+.zimport + .zview,
+.zview > .zimport {
+  margin-bottom: 16px;
+}
+
+.zoffer__doubt {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 0 var(--shape-md) var(--shape-md) 0;
+  background: #ffdea3; /* on the white picture in both schemes */
+  color: #261900;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  line-height: 24px;
+}
+
+.zoffer__doubt:first-child {
+  border-radius: var(--shape-md) 0 var(--shape-md) 0;
+}
+
+.zitem__status--doubt {
+  color: var(--caution);
+}
+
+/* The list by retailer: a heading above the categories of each. */
+.zsource + .zsource,
+.zsource + .zgroup {
+  margin-top: 24px;
+}
+
+.zsource__title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 8px;
+  padding-bottom: 6px;
+  border-bottom: 2px solid var(--md-outline-variant);
+  font-size: 1rem;
+  font-weight: 600;
+  line-height: 1.5rem;
+}
+
+.zsource__title .icon {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  color: var(--md-primary);
+}
+
+.ztrip__when + .zsource {
+  margin-top: 16px;
 }

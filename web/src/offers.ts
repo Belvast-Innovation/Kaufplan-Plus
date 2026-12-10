@@ -62,8 +62,22 @@ export function messagePack(multiBuy: readonly string[]): Pack | undefined {
   return parsePack({ count, each, source: "kaufland" });
 }
 
+/** Where an offer read from an imported leaflet comes from, and what only leaflets print. */
+export interface LeafletSource {
+  retailer: "rewe" | "netto";
+  page: number;
+  /** The lower price for users of the retailer's app. */
+  appPrice?: string;
+  /** The lower price for holders of the PAYBACK card. */
+  paybackPrice?: string;
+  /** Of the regular assortment: not a weekly offer. */
+  permanent?: true;
+  /** Pack size and base price do not give the price: to be compared with the leaflet. */
+  doubtful?: true;
+}
+
 export interface Offer {
-  /** "<article number>|<first day shown>" */
+  /** "<article number>|<first day shown>"; of a leaflet's offer, see `leafletOffers`. */
   key: string;
   klNr: string;
   /** Brand, e.g. "KINDER"; empty for some fresh products. */
@@ -96,6 +110,8 @@ export interface Offer {
    */
   department?: string;
   sections: string[];
+  /** Absent for Kaufland's offers from the site's data. */
+  leaflet?: LeafletSource;
 }
 
 export interface OfferStore {

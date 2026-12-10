@@ -70,6 +70,11 @@ async function reencode(blob: Blob): Promise<PdfImage | null> {
 /** One picture; null when it cannot be loaded or decoded (the sheet then leaves its box empty). */
 export async function loadPdfImage(url: string): Promise<PdfImage | null> {
   try {
+    // A picture from an imported leaflet is on the device already.
+    const own = /^data:image\/jpeg;base64,(.+)$/.exec(url)?.[1];
+    if (own !== undefined) {
+      return asPdfImage(Uint8Array.from(atob(own), (char) => char.charCodeAt(0)));
+    }
     const response = await fetch(url, {
       credentials: "omit",
       referrerPolicy: "no-referrer",

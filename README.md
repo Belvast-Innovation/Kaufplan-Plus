@@ -13,15 +13,17 @@ and widens it from Kaufland to further German supermarket chains: REWE, EDEKA an
 
 ## Status
 
-| Retailer              | Stores and leaflets | Offers  | Shopping list |
-| --------------------- | ------------------- | ------- | ------------- |
-| Kaufland              | yes                 | yes     | yes           |
-| REWE                  | planned             | planned | planned       |
-| EDEKA                 | planned             | planned | planned       |
-| Netto Marken-Discount | planned             | planned | planned       |
+| Retailer              | Stores and leaflets | Offers                    | Shopping list |
+| --------------------- | ------------------- | ------------------------- | ------------- |
+| Kaufland              | yes                 | yes                       | yes           |
+| REWE                  | planned             | from a leaflet you import | yes           |
+| EDEKA                 | planned             | planned                   | planned       |
+| Netto Marken-Discount | planned             | from a leaflet you import | yes           |
 
-Everything below describes what exists today, which is the Kaufland part taken over from Kaufland
-Extra Finder 0.6.0. Names in the code still come from there (`kef-scrape`, `KEF_*` variables, the
+Everything below describes what exists today: the Kaufland part taken over from Kaufland Extra
+Finder (version 0.6.0, with its later changes up to 0.7.2), and the import of REWE and Netto
+leaflets. Nothing is fetched from REWE or Netto: you download the weekly leaflet as a PDF from
+the retailer yourself, and the site reads that file in your browser. Names in the code still come from there (`kef-scrape`, `KEF_*` variables, the
 `/Kaufland-Extra-Finder/` base path) and will change as the project is reworked for several
 retailers. This repository does not publish a site yet; the Kaufland part is live at
 [hannesgao.github.io/Kaufland-Extra-Finder](https://hannesgao.github.io/Kaufland-Extra-Finder/)
@@ -39,7 +41,13 @@ retailers. This repository does not publish a site yet; the Kaufland part is liv
 - **Pokémon-Angebote**: stores near the PLZ that advertise trading-card offers.
 - **Einkaufszettel**: pick a store, collect its current and coming offers and own entries into a
   shopping list, and open it as an A4 PDF laid out in the browser (clippings with pictures, or
-  sixteen rows per page; a page of its own for every day on which offers start).
+  sixteen rows per page; a band for every day on which offers start, and pages of their own for
+  every retailer).
+- **Prospekt importieren** (in the Einkaufszettel tab): choose the weekly leaflet of REWE or Netto
+  Marken-Discount as a PDF. Its offers are read on your device, with price, former price, pack
+  size, base price, app and PAYBACK price and a picture cut from the page, and can be browsed
+  and added to the list like Kaufland's. The file is not uploaded; what was read stays in the
+  browser until you remove it.
 
 A leaflet check reads each Extra PDF to see which store it really names: the retailer's website
 also shows such a leaflet at neighbouring stores it does not apply to.
@@ -53,6 +61,10 @@ also shows such a leaflet at neighbouring stores it does not apply to.
 3. A static frontend (GitHub Pages) loads that JSON and does everything else in the browser:
    distance from the PLZ, filters, the shopping list and its PDF. There is no backend, no
    database, no tracking and no cookies; the shopping list stays in the browser's local storage.
+4. A leaflet you import is read by the same frontend with PDF.js: offers from the text of the
+   pages, pictures from their image objects. Offers and pictures are kept in the browser's
+   IndexedDB, one leaflet per retailer. What could not be read with certainty is listed as not
+   read instead of being guessed.
 
 ## Repository layout
 
@@ -432,8 +444,22 @@ KEF_EXTRA_JSON=fixtures/extra.json npm run build && npm run preview
   card price and the days the price applies, or compact rows by category. Pages that are
   followed by another one are filled to the bottom. With "Nach Starttag gruppieren" (on by
   default) the offers of every start day stand under a band of their own, one after the other on
-  the same page; the sheet is the same on whatever day it is made. `data/offers/` is optional (`fixtures/offers/` in development, `KEF_OFFERS_DIR` for a
+  the same page; the sheet is the same on whatever day it is made. With "Nach Händler trennen"
+  (on by default, offered when the list has offers of more than one retailer) the offers of
+  every retailer begin a page of their own. The head of a page names where its entries are
+  bought, the footer where the prices are from. `data/offers/` is optional (`fixtures/offers/` in development, `KEF_OFFERS_DIR` for a
   build); without it the list still takes own entries.
+- Leaflet import (`src/prospekt/`; `import.ts` and `read.ts` bring PDF.js and are loaded when a
+  file is chosen): `panel.ts` is the card in the _Einkaufszettel_ tab (choose the PDF, at most
+  250 MB, progress, what was found and what was not). `read.ts` gets the text fragments of every
+  page with position, size and font, and draws the pictures; `parse.ts` (pure) pairs the large
+  prices with the small text next to them and returns what it cannot pair as `unparsed`;
+  `pictures.ts` (pure) decides which image objects of a page show which offer and takes none
+  where that is not clear; `offers.ts` turns the result into the site's own offer form;
+  `leaflet.ts` and `idb.ts` keep one leaflet per retailer in IndexedDB. The parser and the
+  picture rules were tuned on one leaflet of each retailer (week 50 of 2026, Christmas
+  editions); how well they read another week's leaflet is not known yet. Tests use hand-made
+  fragments of invented products: no leaflet content is in the repository.
 - _Extra-Angebote_: `data/deals.json` is loaded after the Extra stores and is optional like
   `cards.json` (`fixtures/deals.json` in development, `KEF_DEALS_JSON` for a build). One card per
   offer: thumbnail, price ("ab …" when stores differ, then every store shows its price),
@@ -562,8 +588,10 @@ release shows its build time instead ("Build: …").
 
 ## Data & attribution
 
-- Store, leaflet and offer data, product images: © the respective retailer (today: Kaufland),
-  retrieved from public web pages. Not covered by this repository's license.
+- Store, leaflet and offer data, product images: © the respective retailer. Kaufland's are
+  retrieved from public web pages. Leaflets of REWE and Netto Marken-Discount are neither
+  provided nor fetched by this project: they are files you chose, read in your browser. Not
+  covered by this repository's license.
 - Postcode coordinates: `web/public/plz.json` is derived from the
   [GeoNames](https://www.geonames.org/) postal code dataset
   ([download](https://download.geonames.org/export/zip/)) by GeoNames, licensed under
@@ -573,11 +601,15 @@ release shows its build time instead ("Build: …").
 - Map tiles: © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors.
 - Icons: [Material Symbols](https://github.com/google/material-design-icons) by Google,
   [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0).
+- Reading leaflet PDFs: [PDF.js](https://github.com/mozilla/pdf.js) by Mozilla,
+  [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0). Loaded only when a leaflet
+  is imported.
 
 ## Origin
 
 Kaufplan-Plus is a fork of [Kaufland Extra Finder](https://github.com/hannesgao/Kaufland-Extra-Finder)
-by Hannes Gao (MIT), taken at version 0.6.0.
+by Hannes Gao (MIT), taken at version 0.6.0. Later changes of that project are taken over from
+time to time, most recently those of 0.7.2.
 
 ## License
 

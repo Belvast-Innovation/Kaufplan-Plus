@@ -7,7 +7,14 @@
  */
 
 import type { IsoDate } from "./data";
-import { compareDepartments, departmentOf, NO_DEPARTMENT, parsePack, type Offer } from "./offers";
+import {
+  compareDepartments,
+  departmentOf,
+  NO_DEPARTMENT,
+  parsePack,
+  type LeafletSource,
+  type Offer,
+} from "./offers";
 
 export const STORAGE_KEY = "kef.einkaufszettel.v1";
 export const MAX_ITEMS = 200;
@@ -43,10 +50,12 @@ export interface ShoppingList {
   layout: Layout;
   /** Print the offers of every start day on pages of their own. */
   split: boolean;
+  /** Print the offers of every retailer on pages of their own. */
+  perRetailer: boolean;
 }
 
 export function emptyList(): ShoppingList {
-  return { store: null, items: [], layout: "kacheln", split: true };
+  return { store: null, items: [], layout: "kacheln", split: true, perRetailer: true };
 }
 
 // ---------- Storage ----------
@@ -71,6 +80,27 @@ function imageUrl(value: unknown): string | undefined {
   }
 }
 
+const PRICE = /^\d{1,5}\.\d\d$/;
+
+function storedLeaflet(raw: unknown): LeafletSource | undefined {
+  if (!isRecord(raw)) return undefined;
+  const { retailer, page } = raw;
+  if (retailer !== "rewe" && retailer !== "netto") return undefined;
+  if (typeof page !== "number" || !Number.isInteger(page) || page < 1) return undefined;
+  const price = (value: unknown) =>
+    typeof value === "string" && PRICE.test(value) ? value : undefined;
+  const appPrice = price(raw.appPrice);
+  const paybackPrice = price(raw.paybackPrice);
+  return {
+    retailer,
+    page,
+    ...(appPrice !== undefined && { appPrice }),
+    ...(paybackPrice !== undefined && { paybackPrice }),
+    ...(raw.permanent === true && { permanent: true as const }),
+    ...(raw.doubtful === true && { doubtful: true as const }),
+  };
+}
+
 function storedOffer(raw: unknown): Offer | undefined {
   if (!isRecord(raw)) return undefined;
   const { key, klNr, salesFrom, salesTo } = raw;
@@ -90,6 +120,7 @@ function storedOffer(raw: unknown): Offer | undefined {
     department: text(raw.department, 80),
   };
   const pack = parsePack(raw.pack);
+  const leaflet = storedLeaflet(raw.leaflet);
   const strings = (value: unknown) =>
     Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : [];
   return {
@@ -103,6 +134,7 @@ function storedOffer(raw: unknown): Offer | undefined {
     salesFrom,
     salesTo,
     sections: strings(raw.sections),
+    ...(leaflet !== undefined && { leaflet }),
     ...Object.fromEntries(Object.entries(optional).filter(([, value]) => value !== undefined)),
   };
 }
@@ -151,6 +183,7 @@ export function parseList(json: string | null): ShoppingList {
       ? (raw.layout as Layout)
       : "kacheln",
     split: raw.split !== false,
+    perRetailer: raw.perRetailer !== false,
   };
 }
 
@@ -169,7 +202,15 @@ export function loadList(storage: Reader | null): ShoppingList {
 /** False when the list could not be stored; it then lasts until the page is closed. */
 export function saveList(storage: Writer | null, list: ShoppingList): boolean {
   try {
-    storage?.setItem(STORAGE_KEY, JSON.stringify(list));
+    // Pictures from an imported leaflet stay with the leaflet: they would fill the storage.
+    const json = JSON.stringify(list, (key, value: unknown) =>
+      (key === "thumbnail" || key === "thumbnail2x") &&
+      typeof value === "string" &&
+      value.startsWith("data:")
+        ? undefined
+        : value,
+    );
+    storage?.setItem(STORAGE_KEY, json);
     return storage !== null;
   } catch {
     return false;
@@ -259,6 +300,10 @@ export function setLayout(list: ShoppingList, layout: Layout): ShoppingList {
 
 export function setSplit(list: ShoppingList, split: boolean): ShoppingList {
   return { ...list, split };
+}
+
+export function setPerRetailer(list: ShoppingList, perRetailer: boolean): ShoppingList {
+  return { ...list, perRetailer };
 }
 
 // ---------- Comparing with the current offers ----------
@@ -366,6 +411,25 @@ export function groupItems(items: readonly ListItem[]): ItemGroup[] {
   return [...groups]
     .map(([title, grouped]) => ({ title, items: grouped }))
     .sort((a, b) => rank(a.title) - rank(b.title) || compareDepartments(a.title, b.title));
+}
+
+/** Whose offer an entry is; null for free-text entries. */
+export type ItemSource = "kaufland" | LeafletSource["retailer"] | null;
+
+const SOURCE_ORDER: readonly ItemSource[] = ["kaufland", "rewe", "netto", null];
+
+export function sourceOf(item: ListItem): ItemSource {
+  return item.offer ? (item.offer.leaflet?.retailer ?? "kaufland") : null;
+}
+
+/** Items by retailer, Kaufland first and free-text entries last; list order within a retailer. */
+export function groupSources(
+  items: readonly ListItem[],
+): { source: ItemSource; items: ListItem[] }[] {
+  return SOURCE_ORDER.map((source) => ({
+    source,
+    items: items.filter((item) => sourceOf(item) === source),
+  })).filter((group) => group.items.length > 0);
 }
 
 export { NO_DEPARTMENT };

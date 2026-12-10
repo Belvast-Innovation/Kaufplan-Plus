@@ -16,6 +16,8 @@ const DAY_MS = 86_400_000;
 const CSP = [
   "default-src 'self'",
   "script-src 'self'",
+  // pdf.js reads an imported leaflet in a worker of its own.
+  "worker-src 'self'",
   "style-src 'self'",
   "img-src 'self' data: https://tile.openstreetmap.org https://kaufland.media.schwarz",
   // The shopping list PDF embeds the product pictures: it reads them as data.

@@ -5,6 +5,7 @@ import {
   groupOf,
   groupsOf,
   guessDepartment,
+  guessLeafletDepartment,
   OTHER_GROUP,
 } from "../src/classify";
 
@@ -84,6 +85,104 @@ describe("guessDepartment", () => {
     expect(guessDepartment(offer("K-CLASSIC|Wochenknüller"), brands)).toBeUndefined();
     // The texts win over the brand
     expect(guessDepartment(offer("K-PURLAND|Kräuterbutter"), brands)).toBe(D.dairy);
+  });
+});
+
+describe("guessLeafletDepartment", () => {
+  const of = (name: string, description?: string) =>
+    guessLeafletDepartment({ name, ...(description !== undefined && { description }) });
+
+  it("tells household goods from the food they are named after", () => {
+    expect(of("Raclette-Grill", "• regelbarer Thermostat")).toBe("Elektro, Büro, Medien");
+    expect(of("Raclette Zubehör", "• aus Holz")).toBe("Heim, Haus");
+    expect(of("Raclette Käse", "in Scheiben")).toBe("Molkereiprodukte, Fette");
+    expect(of("Damen Lammfell Hausschuhe³", "• Obermaterial")).toBe(
+      "Bekleidung, Auto, Freizeit, Spiel",
+    );
+    expect(of("Bambus Küchenutensilien³", "• Kochlöffel")).toBe("Heim, Haus");
+    expect(of("Hochrandpfanne")).toBe("Heim, Haus");
+    expect(of("Gemüsepfanne", "tiefgefroren")).toBe("Tiefkühlkost");
+  });
+
+  it("takes anything described in bullet points for a household article", () => {
+    expect(of("Zauberwürfel Quux", "• mit Griff")).toBe("Heim, Haus");
+    expect(of("Zauberwürfel Quux", "mit Griff")).toBeUndefined();
+  });
+
+  it("reads the leaflets' word for frozen food", () => {
+    expect(of("Lachsfilet", "tiefgekühlt")).toBe("Tiefkühlkost");
+    expect(of("Lachsfilet", "gekühlt")).toBe("Fisch");
+    expect(of("Bratapfeleis")).toBe("Tiefkühlkost");
+    expect(of("Wildreis")).not.toBe("Tiefkühlkost");
+  });
+
+  it("is not misled by a word that names another kind of goods", () => {
+    expect(of("Gulaschsuppe")).toBe("Feinkost, Konserven");
+    expect(of("Hofgut Rinder Fond")).toBe("Feinkost, Konserven");
+    expect(of("Frischer Flammkuchenteig")).toBe("Feinkost, Konserven");
+    expect(of("Walnussöl")).toBe("Feinkost, Konserven");
+    expect(of("Walnusskerne")).toBe("Grundnahrungsmittel");
+    expect(of("Hofgut Schoko Pudding")).toBe("Molkereiprodukte, Fette");
+    expect(of("Hofgut Räucherkäse Natur oder Schinken")).toBe("Molkereiprodukte, Fette");
+    expect(of("Hofgut Eiskaffee")).toBe("Molkereiprodukte, Fette");
+    expect(of("Bio Matcha Hafer-Drink")).toBe("Molkereiprodukte, Fette");
+    expect(of("Kuvertüre Vollmilch")).toBe("Grundnahrungsmittel");
+    expect(of("Aperitivo Platte", "mit Salami")).toBe("Fleisch, Geflügel, Wurst");
+  });
+
+  it("takes what carries a deposit for a drink, except yoghurt in a jar", () => {
+    expect(of("Quux Bio Tee", "versch. Sorten zzgl. Pfand 0.25")).toBe("Getränke, Spirituosen");
+    expect(of("Quux Bio Tee", "versch. Sorten")).toBe("Kaffee, Tee, Süßwaren, Knabberartikel");
+    expect(of("Hofgut Joghurt", "versch. Sorten, zzgl. 0.15 Pfand")).toBe(
+      "Molkereiprodukte, Fette",
+    );
+  });
+
+  it("puts fresh pasta with the ready meals and dry pasta with the staples", () => {
+    expect(of("Spätzle", "gekühlt, versch. Sorten")).toBe("Feinkost, Konserven");
+    expect(of("Spätzle", "versch. Sorten")).toBe("Grundnahrungsmittel");
+  });
+
+  it("tells a utensil from an appliance", () => {
+    expect(of("Zerkleinerer", "• ca. 500 Watt")).toBe("Elektro, Büro, Medien");
+    expect(of("Zerkleinerer", "• manuelle Bedienung")).toBe("Heim, Haus");
+    expect(of("Wasserfilter-Kanne", "• ca. 3 l")).toBe("Heim, Haus");
+  });
+
+  it("knows fruit and vegetables by name, but not what is made of them", () => {
+    expect(of("Bananen", "Costa Rica")).toBe("Obst, Gemüse, Pflanzen");
+    expect(of("Honigtomaten", "Niederlande")).toBe("Obst, Gemüse, Pflanzen");
+    expect(of("Bio Mehrkornbrot²")).toBe("Grundnahrungsmittel");
+    expect(of("Knoblauchwurst", "im Ring")).toBe("Fleisch, Geflügel, Wurst");
+    expect(of("Ingwer Shots", "zzgl. 0.25 Pfand")).toBe("Getränke, Spirituosen");
+    expect(of("Abflussreiniger-Sticks mit Apfel-Duft")).toBe("Drogerie, Tiernahrung");
+    expect(of("Tomatenketchup")).toBe("Feinkost, Konserven");
+  });
+
+  it("reads alcohol and deposit as the leaflets print them", () => {
+    expect(of("Carta Quux", "37,5 % Vol.")).toBe("Getränke, Spirituosen");
+    expect(of("Quelle Quux", "zzgl. Pfand 3.30")).toBe("Getränke, Spirituosen");
+  });
+
+  it("places what the shared rules leave open", () => {
+    expect(of("Citterio Mortadella", "mit Pistazien")).toBe("Fleisch, Geflügel, Wurst");
+    expect(of("Sardellenfilets")).toBe("Fisch");
+    expect(of("Bio Eier")).toBe("Molkereiprodukte, Fette");
+    expect(of("Ritter Sport Bunte Vielfalt")).toBe("Kaffee, Tee, Süßwaren, Knabberartikel");
+    expect(of("Hefezopf")).toBe("Grundnahrungsmittel");
+    expect(of("Hummus")).toBe("Feinkost, Konserven");
+    expect(of("Müllbeutel mit Zugband")).toBe("Drogerie, Tiernahrung");
+  });
+
+  it("says nothing where nothing can be said", () => {
+    expect(of("Xyzzy Quux")).toBeUndefined();
+  });
+
+  it("leaves the rules for Kaufland's offers as they were", () => {
+    // Kaufland's titles carry the brand; a grill there is described with "> …".
+    expect(guessDepartment({ title: "", subtitle: "Raclette-Grill" })).toBe(
+      "Molkereiprodukte, Fette",
+    );
   });
 });
 

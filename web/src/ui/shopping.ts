@@ -8,7 +8,8 @@ import { formatDay, isoWeek, weekdayShort } from "../dates";
 import { discountPercent } from "../deals";
 import { h, type Child } from "../dom";
 import { icon, type IconName } from "../icons";
-import { isMultiBuy, NO_DEPARTMENT, type Offer } from "../offers";
+import { isMultiBuy, NO_DEPARTMENT, type LeafletSource, type Offer } from "../offers";
+import { RETAILER_NAMES } from "../prospekt/leaflet";
 import {
   MAX_NOTE,
   MAX_QUANTITY,
@@ -19,9 +20,62 @@ import {
 } from "../shopping";
 import { formatPrice } from "./cards";
 import { sectionIcon } from "./deals";
-import { comparisonPrice, lateStart, packText, salesText, tilePicture } from "./tile";
+import {
+  comparisonPrice,
+  lateStart,
+  packText,
+  pictureElement,
+  salesText,
+  tilePicture,
+} from "./tile";
 
 export { comparisonPrice, lateStart, packText, salesText };
+
+/** A lower price for holders of a card or users of an app, and whose it is. */
+export interface SecondPrice {
+  price: string;
+  /** "Kaufland Card", as in "mit Kaufland Card" */
+  holder: string;
+  /** "Karte", where there is little room */
+  short: string;
+  icon: IconName;
+}
+
+export function secondPrice(offer: Offer): SecondPrice | undefined {
+  if (offer.cardPrice !== undefined) {
+    return { price: offer.cardPrice, holder: "Kaufland Card", short: "Karte", icon: "credit_card" };
+  }
+  const { leaflet } = offer;
+  if (leaflet?.paybackPrice) {
+    return {
+      price: leaflet.paybackPrice,
+      holder: "PAYBACK",
+      short: "PAYBACK",
+      icon: "credit_card",
+    };
+  }
+  if (leaflet?.appPrice) {
+    return {
+      price: leaflet.appPrice,
+      holder: `${RETAILER_NAMES[leaflet.retailer]}-App`,
+      short: "App",
+      icon: "devices",
+    };
+  }
+  return undefined;
+}
+
+/** The days the price applies; a leaflet's regular assortment has none. */
+export function whenText(offer: Offer): string {
+  return offer.leaflet?.permanent ? "Dauerhaft im Sortiment" : salesText(offer);
+}
+
+/** "Prospekt S. 12" */
+export function pageText(leaflet: LeafletSource): string {
+  return `Prospekt S.\u00a0${String(leaflet.page)}`;
+}
+
+export const DOUBT_TEXT = "Preis bitte mit dem Prospekt vergleichen";
 
 /** Brand line and product name; Kaufland leaves some titles empty. */
 export function offerNames(offer: Offer): { brand: string; name: string } {
@@ -79,18 +133,20 @@ function picture(offer: Offer, size: number, className: string, eager = false): 
   if (!thumbnail) {
     return h("span", { class: `${className} ${className}--empty` }, icon("grocery"));
   }
-  return h("img", {
-    class: className,
+  return pictureElement(
+    {
+      class: className,
+      alt: "",
+      width: String(size),
+      height: String(size),
+      loading: eager ? "eager" : "lazy",
+      decoding: "async",
+      referrerpolicy: "no-referrer",
+    },
     // The sheet is printed larger than the tiles on screen: always the 322 px picture there.
-    src: eager ? (thumbnail2x ?? thumbnail) : thumbnail,
-    ...(!eager && thumbnail2x && { srcset: `${thumbnail} 1x, ${thumbnail2x} 2x` }),
-    alt: "",
-    width: String(size),
-    height: String(size),
-    loading: eager ? "eager" : "lazy",
-    decoding: "async",
-    referrerpolicy: "no-referrer",
-  });
+    eager ? (thumbnail2x ?? thumbnail) : thumbnail,
+    !eager && thumbnail2x ? { srcset: `${thumbnail} 1x, ${thumbnail2x} 2x` } : {},
+  );
 }
 
 /**
@@ -99,7 +155,8 @@ function picture(offer: Offer, size: number, className: string, eager = false): 
  */
 function prices(offer: Offer, className: string, withDiscount = true): HTMLDivElement {
   const discount = withDiscount ? discountPercent(offer.price, offer.oldPrice) : null;
-  const { price, oldPrice, cardPrice } = offer;
+  const { price, oldPrice } = offer;
+  const second = secondPrice(offer);
   const { deposit } = splitDeposit(offer.description);
   const pack = packPrefix(offer);
   return h(
@@ -125,18 +182,18 @@ function prices(offer: Offer, className: string, withDiscount = true): HTMLDivEl
             comparisonPrice(oldPrice),
           ),
       ),
-    cardPrice !== undefined &&
+    second !== undefined &&
       h(
         "span",
         {
           class: `${className}__cardprice${price === undefined ? ` ${className}__cardprice--only` : ""}`,
-          title: price === undefined ? "Preis nur mit Kaufland Card" : "Preis mit Kaufland Card",
+          title: `Preis ${price === undefined ? "nur " : ""}mit ${second.holder}`,
         },
-        icon("credit_card"),
+        icon(second.icon),
         // The icon and the title say whose price it is; the words stay for screen readers.
         price === undefined && h("span", { class: `${className}__cardonly` }, "nur"),
-        h("span", { class: "visually-hidden" }, " mit Kaufland Card "),
-        formatPrice(cardPrice),
+        h("span", { class: "visually-hidden" }, ` mit ${second.holder} `),
+        formatPrice(second.price),
       ),
     discount !== null &&
       h("span", { class: `chip ${className}__discount` }, `−${String(discount)}\u00a0%`),
@@ -268,8 +325,11 @@ function conditions(offer: Offer, className: string): Child[] {
   ];
 }
 
-function head(offer: Offer, className: string): Child[] {
-  const { brand, name } = offerNames(offer);
+/** `retailer`: name the retailer of a leaflet's offer where offers of several are shown together. */
+function head(offer: Offer, className: string, retailer = false): Child[] {
+  const names = offerNames(offer);
+  const { name } = names;
+  const brand = retailer && offer.leaflet ? RETAILER_NAMES[offer.leaflet.retailer] : names.brand;
   const pack = packText(offer);
   const description = splitDeposit(offer.description).text;
   return [
@@ -293,13 +353,14 @@ export function renderOfferTile(
   const discount = discountPercent(offer.price, offer.oldPrice);
   const late = lateStart(offer, today);
   const multi = isMultiBuy(offer);
+  const { leaflet } = offer;
   const label = onList ? `${name} vom Zettel nehmen` : `${name} auf den Zettel setzen`;
-  const [from, to] = salesText(offer).split(" – ");
+  const [from, to] = whenText(offer).split(" – ");
   return h(
     "li",
     { class: `zoffer${onList ? " zoffer--picked" : ""}`, "data-key": offer.key },
     h("div", { class: "zoffer__media" }, tilePicture(offer)),
-    (discount !== null || late !== null || multi) &&
+    (discount !== null || late !== null || multi || leaflet?.doubtful) &&
       h(
         "p",
         { class: "zoffer__badges" },
@@ -307,6 +368,15 @@ export function renderOfferTile(
           h("span", { class: "zoffer__discount" }, `−${String(discount)}\u00a0%`),
         late !== null && h("span", { class: "zoffer__late" }, `ab ${late}.`),
         multi && h("span", { class: "zoffer__multi" }, "Mehrkauf"),
+        leaflet?.doubtful &&
+          h(
+            "span",
+            {
+              class: "zoffer__doubt",
+              title: `Preis und Grundpreis passen nicht zusammen. ${DOUBT_TEXT}.`,
+            },
+            "Preis prüfen",
+          ),
       ),
     // Direct children: each one sits in its own row of the list's grid (see `.zoffer`).
     ...head(offer, "zoffer"),
@@ -317,6 +387,7 @@ export function renderOfferTile(
       { class: "zoffer__when" },
       h("span", {}, to === undefined ? from : `${from ?? ""} –`),
       to !== undefined && h("span", {}, to),
+      leaflet && h("span", { class: "zoffer__page" }, `· S.\u00a0${String(leaflet.page)}`),
     ),
     // Last in the source, in the picture's corner on screen: the name is read before the button.
     h(
@@ -368,7 +439,9 @@ function statusNote(item: ListItem, status: ItemStatus, handlers: ItemHandlers):
       "p",
       { class: "zitem__status zitem__status--gone" },
       icon("warning"),
-      "Nicht mehr unter den Angeboten dieser Filiale",
+      item.offer.leaflet
+        ? "Nicht mehr im importierten Prospekt"
+        : "Nicht mehr unter den Angeboten dieser Filiale",
     );
   }
   const { current } = status;
@@ -454,16 +527,19 @@ export function renderItem(
       { class: "zitem__body" },
       ...(offer
         ? [
-            ...head(offer, "zitem"),
+            ...head(offer, "zitem", true),
             prices(offer, "zitem"),
             ...conditions(offer, "zitem"),
             h(
               "p",
               { class: "zitem__when" },
               icon("schedule"),
-              salesText(offer),
+              whenText(offer),
+              offer.leaflet && ` · ${pageText(offer.leaflet)}`,
               lateMark(offer, today),
             ),
+            offer.leaflet?.doubtful &&
+              h("p", { class: "zitem__status zitem__status--doubt" }, icon("warning"), DOUBT_TEXT),
           ]
         : [h("p", { class: "zitem__name" }, name)]),
       statusNote(item, status, handlers),
