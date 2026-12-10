@@ -3,7 +3,8 @@
  * the browser's print dialog. Two layouts: clippings (three cards per row with large pictures)
  * and rows (two columns under a heading per department, all rows of a page equally tall and on
  * lines shared by both columns). Pages that are followed by another one are filled to the
- * bottom: cards get taller pictures, rows get more room.
+ * bottom: cards get taller pictures, rows get more room. A list that is split by the day its
+ * offers start has a band per day; the days follow each other on the same page.
  *
  * Pure: pictures are passed in (see `jpeg.ts`); without them the boxes stay empty and the layout
  * is the same, which is how the page count is known before anything is loaded.
@@ -42,7 +43,7 @@ export interface SheetOptions {
   store: ListStore | null;
   items: readonly ListItem[];
   layout: Layout;
-  /** A page (or more) of its own for every day on which offers start. */
+  /** A part under a band of its own for every day on which offers start. */
   split: boolean;
   /** Pages of their own for every retailer, when the list has offers of more than one. */
   perRetailer: boolean;
@@ -60,28 +61,23 @@ export interface SheetSection {
 }
 
 /**
- * With `split`, one section per day on which offers of the list start; offers that already
- * apply share one. Free-text entries and ended offers belong to no day: they go first.
+ * With `split`, one section per day on which offers of the list start, in the order of the days.
+ * The sections do not depend on the day the sheet is made: an offer stays under its day when it
+ * has started and when it has ended. Free-text entries belong to no day: they go first.
  */
-function daySections(items: readonly ListItem[], split: boolean, today: IsoDate): SheetSection[] {
+function daySections(items: readonly ListItem[], split: boolean): SheetSection[] {
   if (!split) return [{ heading: null, items: [...items] }];
   const byStart = new Map<string, ListItem[]>();
   const other: ListItem[] = [];
   for (const item of items) {
-    const { offer } = item;
-    if (!offer || offer.salesTo < today) {
-      other.push(item);
-      continue;
-    }
-    // Everything that has started is one group, whatever day it started on.
-    const start = offer.salesFrom <= today ? "" : offer.salesFrom;
-    byStart.set(start, [...(byStart.get(start) ?? []), item]);
+    const start = item.offer?.salesFrom;
+    if (start === undefined) other.push(item);
+    else byStart.set(start, [...(byStart.get(start) ?? []), item]);
   }
   const sections = [...byStart]
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([start, list]) => ({
-      heading:
-        start === "" ? "Jetzt gültig" : `Gültig ab ${weekdayShort(start)}, ${formatDay(start)}`,
+      heading: `Gültig ab ${weekdayShort(start)}, ${formatDay(start)}`,
       items: list,
     }));
   const [first] = sections;
@@ -102,30 +98,39 @@ export function sheetSources(items: readonly ListItem[]): Retailer[] {
 }
 
 /**
- * The parts of the sheet that start on a page of their own. With `perRetailer`, the offers of
- * every retailer are one part, Kaufland's first; a list with offers of one retailer only is
- * not parted. With `split`, a part is divided by the days on which its offers start. Free-text
- * entries are bought anywhere: they stay with the first part.
+ * The parts of the sheet that start on a page of their own, each as its sections. With
+ * `perRetailer`, the offers of every retailer are one part, Kaufland's first; a list with offers
+ * of one retailer only is not parted. With `split`, a part is divided by the days on which its
+ * offers start: sections under bands that follow each other on the same page. Free-text entries
+ * are bought anywhere: they stay with the first part.
  */
-export function sheetSections(
+export function sheetParts(
   items: readonly ListItem[],
   split: boolean,
-  today: IsoDate,
   perRetailer = false,
-): SheetSection[] {
+): SheetSection[][] {
   const sources = sheetSources(items);
-  if (!perRetailer || sources.length < 2) return daySections(items, split, today);
+  if (!perRetailer || sources.length < 2) return [daySections(items, split)];
   const [first] = sources;
-  return sources.flatMap((source) => {
+  return sources.map((source) => {
     const own = items.filter((item) => {
       const from = sourceOf(item);
       return from === source || (from === null && source === first);
     });
-    return daySections(own, split, today).map((section) => ({
+    return daySections(own, split).map((section) => ({
       heading: [SOURCE_NAMES[source], section.heading].filter(Boolean).join(" · "),
       items: section.items,
     }));
   });
+}
+
+/** All sections of the sheet, in the order they are printed. */
+export function sheetSections(
+  items: readonly ListItem[],
+  split: boolean,
+  perRetailer = false,
+): SheetSection[] {
+  return sheetParts(items, split, perRetailer).flat();
 }
 
 /* ---------- What is printed of an item ---------- */
@@ -157,7 +162,7 @@ interface Facts {
   department: string;
 }
 
-/** `late` is left out when the page already says from when its offers apply. */
+/** `late` is left out when the band above already says from when the offers apply. */
 function facts(item: ListItem, { today, showLate, named }: Context): Facts {
   const { offer } = item;
   const base = {
@@ -255,7 +260,7 @@ type Pictures = ReadonlyMap<string, { index: number; width: number; height: numb
 interface Context {
   today: IsoDate;
   pictures: Pictures;
-  /** Mark offers that start later than Monday; not on pages that are headed with the day. */
+  /** Mark offers that start later than Monday; not under bands that name the day. */
   showLate: boolean;
   /** The head of the page names the one retailer whose offers are on it. */
   named: boolean;
@@ -353,6 +358,8 @@ interface Block {
   shrink?: number;
   /** Stays on the page of the block after it. */
   keepWithNext?: true;
+  /** Set above this block when it is the first of a page: the band of the section it is in. */
+  lead?: Block;
   draw(page: Page, x: number, top: number, extra: number): void;
 }
 
@@ -366,6 +373,45 @@ function heading(title: string, width: number): Block {
     draw(page, x, top) {
       page.text(title.toUpperCase(), x, top + 13, 7.5, true, INK);
       page.line(x, top + 16.5, x + width, top + 16.5, 0.8, INK);
+    },
+  };
+}
+
+/** The band of a section: the day its offers start on, across the page. */
+const BAND = 18;
+const BAND_AFTER = 8;
+/** Above a band that follows rows; cards bring their own gap. */
+const BAND_BEFORE = 8;
+const CONTINUED = " (Fortsetzung)";
+
+interface Band {
+  title: string;
+  /** "3 Einträge": all of the section, also where it is continued. */
+  count: string;
+}
+
+function bandOf(section: SheetSection, continued = false): Band | null {
+  if (section.heading === null) return null;
+  const n = section.items.length;
+  return {
+    title: `${section.heading}${continued ? CONTINUED : ""}`,
+    count: `${String(n)} ${n === 1 ? "Eintrag" : "Einträge"}`,
+  };
+}
+
+function drawBand(page: Page, { title, count }: Band, top: number): void {
+  page.rect(MARGIN, top, WIDTH, BAND, SOFT);
+  page.text(title, MARGIN + 7, top + 9 + 11 * CAP * 0.5, 11, true, INK);
+  right(page, count, MARGIN + WIDTH - 7, top + 9 + 8 * CAP * 0.5, 8, false, INK);
+}
+
+function bandBlock(band: Band): Block {
+  return {
+    height: BAND + BAND_AFTER,
+    stretch: 0,
+    keepWithNext: true,
+    draw(page, _x, top) {
+      drawBand(page, band, top);
     },
   };
 }
@@ -678,7 +724,7 @@ function rows(items: readonly ListItem[], context: Context): Row[] {
 }
 
 /**
- * One line of the page: the n-th row of the left column beside the n-th of the right one. A
+ * One line of a segment: the n-th row of the left column beside the n-th of the right one. A
  * department heading on either side takes a band above both, so the rows stay side by side.
  */
 interface Line {
@@ -686,56 +732,105 @@ interface Line {
   head: number;
 }
 
-interface RowPage {
+/** The rows of a section, or as many of them as a page had lines left for. */
+interface Segment {
+  band: Band | null;
   lines: Line[];
+}
+
+interface RowPage {
+  segments: Segment[];
   /** Every row of the page is this tall. */
   rowHeight: number;
 }
 
+interface RowPart {
+  section: SheetSection;
+  rows: Row[];
+}
+
 /**
- * Rows onto pages: `ROW_LINES` down the left column, then as many down the right one, on every
- * page. All rows of a page are equally tall, and lines and headings together exactly as tall
- * as the page; a row with more text than that leaves room for loses lines. Only a list that
- * fits into one column is not stretched and keeps its room below.
+ * Rows onto pages. Every page has `ROW_LINES` lines of two rows. A list in one piece goes down
+ * the left column, then down the right one; of a list in sections, each takes the lines it needs
+ * with its rows spread evenly over both columns, and goes on under its band on the next page
+ * when the lines run out. All rows of a page are equally tall, and lines, bands and headings
+ * together exactly as tall as the page; a row with more text than that leaves room for loses
+ * lines. A page that is not full is not stretched and keeps its room below.
  */
-function rowPages(list: readonly Row[], room: number): RowPage[] {
-  const pages: RowPage[] = [];
-  for (const rows of chunks(list, ROW_LINES * ROW_COLUMNS)) {
-    const count = Math.min(rows.length, ROW_LINES);
-    const cells = Array.from({ length: count }, (_, n) =>
-      Array.from({ length: ROW_COLUMNS }, (__, c) => rows[c * ROW_LINES + n]),
-    );
-    const heads = cells.map((line) => (line.some((row) => row?.heading != null) ? HEADING : 0));
-    const height = (room - heads.reduce<number>((sum, head) => sum + head, 0)) / ROW_LINES;
-    const lines = cells.map((line, n) => ({
-      head: heads[n] ?? 0,
-      cells: line.map((row) => row && { heading: row.heading, row: row.fit(height) }),
-    }));
-    const tallest = Math.max(...lines.flatMap((l) => l.cells.map((cell) => cell?.row.height ?? 0)));
-    // The left column is full: it ends at the bottom of the page.
-    pages.push({ lines, rowHeight: rows.length > ROW_LINES ? height : Math.min(tallest, height) });
+function rowPages(parts: readonly RowPart[], room: number): RowPage[] {
+  const even = parts.length > 1;
+  const pieces: { band: Band | null; rows: Row[]; lines: number }[][] = [];
+  let left = 0;
+  for (const { section, rows } of parts) {
+    for (let from = 0; from < rows.length;) {
+      if (left === 0) {
+        pieces.push([]);
+        left = ROW_LINES;
+      }
+      const taken = rows.slice(from, from + left * ROW_COLUMNS);
+      const lines = even ? Math.ceil(taken.length / ROW_COLUMNS) : Math.min(taken.length, left);
+      pieces.at(-1)?.push({ band: bandOf(section, from > 0), rows: taken, lines });
+      left -= lines;
+      from += taken.length;
+    }
   }
-  return pages;
+  return pieces.map((page) => {
+    const grids = page.map((piece) =>
+      Array.from({ length: piece.lines }, (_, n) =>
+        Array.from({ length: ROW_COLUMNS }, (__, c) => piece.rows[c * piece.lines + n]),
+      ),
+    );
+    const head = (line: readonly (Row | undefined)[]): number =>
+      line.some((row) => row?.heading != null) ? HEADING : 0;
+    const bands = page.reduce(
+      (sum, piece, i) => sum + (piece.band ? BAND + BAND_AFTER + (i > 0 ? BAND_BEFORE : 0) : 0),
+      0,
+    );
+    const heads = grids.flat().reduce((sum, line) => sum + head(line), 0);
+    const height = (room - bands - heads) / ROW_LINES;
+    const segments = page.map((piece, i) => ({
+      band: piece.band,
+      lines: (grids[i] ?? []).map((line) => ({
+        head: head(line),
+        cells: line.map((row) => row && { heading: row.heading, row: row.fit(height) }),
+      })),
+    }));
+    const tallest = Math.max(
+      ...segments.flatMap((s) => s.lines.flatMap((l) => l.cells.map((c) => c?.row.height ?? 0))),
+    );
+    // Every line is taken (by more than one column of a list in one piece): the page ends at
+    // the bottom.
+    const used = page.reduce((sum, piece) => sum + piece.lines, 0);
+    const full = used === ROW_LINES && (even || (page[0]?.rows.length ?? 0) > ROW_LINES);
+    return { segments, rowHeight: full ? height : Math.min(tallest, height) };
+  });
 }
 
 function drawRows(page: Page, sheet: RowPage, top: number): number {
   let y = top;
-  sheet.lines.forEach((line, n) => {
-    const rule = y + line.head + sheet.rowHeight;
-    line.cells.forEach((cell, c) => {
-      if (!cell) return;
-      const x = MARGIN + c * (ROW_W + ROW_GAP);
-      if (cell.heading !== null) heading(cell.heading, ROW_W).draw(page, x, y, 0);
-      else if (n === 0) {
-        // A column that goes on with a department still starts below a line: level with the
-        // one under a heading beside it.
-        const first = y + Math.max(0, line.head - 2.5);
-        page.line(x, first, x + ROW_W, first, 0.4, RULE);
-      }
-      cell.row.draw(page, x, y + line.head);
-      page.line(x, rule, x + ROW_W, rule, 0.4, RULE);
+  sheet.segments.forEach((segment, i) => {
+    if (segment.band) {
+      if (i > 0) y += BAND_BEFORE;
+      drawBand(page, segment.band, y);
+      y += BAND + BAND_AFTER;
+    }
+    segment.lines.forEach((line, n) => {
+      const rule = y + line.head + sheet.rowHeight;
+      line.cells.forEach((cell, c) => {
+        if (!cell) return;
+        const x = MARGIN + c * (ROW_W + ROW_GAP);
+        if (cell.heading !== null) heading(cell.heading, ROW_W).draw(page, x, y, 0);
+        else if (n === 0) {
+          // A column that goes on with a department still starts below a line: level with the
+          // one under a heading beside it.
+          const first = y + Math.max(0, line.head - 2.5);
+          page.line(x, first, x + ROW_W, first, 0.4, RULE);
+        }
+        cell.row.draw(page, x, y + line.head);
+        page.line(x, rule, x + ROW_W, rule, 0.4, RULE);
+      });
+      y = rule;
     });
-    y = rule;
   });
   return y;
 }
@@ -745,12 +840,15 @@ function drawRows(page: Page, sheet: RowPage, top: number): number {
 /** The blocks of one page, top to bottom. */
 interface Column {
   blocks: Block[];
-  /** More of the section follows: the page is filled to the bottom. */
+  /** More follows: the page is filled to the bottom. */
   full: boolean;
 }
 
 interface SheetPage {
-  section: number;
+  /** The part of the sheet the page belongs to, */
+  part: number;
+  /** and whether that part has bands. */
+  banded: boolean;
   /** Draws the content from `top` and returns where it ends. */
   draw(page: Page, top: number, room: number): number;
 }
@@ -774,7 +872,13 @@ function flow(blocks: readonly Block[], room: number): Column[] {
     const after = block.keepWithNext ? blocks[i + 1] : undefined;
     const needed = block.height + (after?.height ?? 0);
     const shrink = give + (block.shrink ?? 0) + (after?.shrink ?? 0);
-    if (!column || (column.blocks.length > 0 && used + needed - shrink > room)) column = next();
+    if (!column || (column.blocks.length > 0 && used + needed - shrink > room)) {
+      column = next();
+      if (block.lead) {
+        column.blocks.push(block.lead);
+        used += block.lead.height;
+      }
+    }
     column.blocks.push(block);
     used += block.height;
     give += block.shrink ?? 0;
@@ -840,30 +944,26 @@ function footLine(sources: readonly Retailer[], generatedAt: Date | null): strin
   return `${from}Preise und Verfügbarkeit ohne Gewähr.`;
 }
 
-/** Title, store and the section's heading; returns where the content starts. */
-function drawHead(page: Page, options: SheetOptions, section: SheetSection): number {
+/** Where the content starts below the head: under a rule, or with the first band. */
+function contentTop(banded: boolean): number {
+  return MARGIN + 18 + (banded ? 0 : 8);
+}
+
+/** Title and where the entries are bought; returns where the content starts. */
+function drawHead(
+  page: Page,
+  options: SheetOptions,
+  sources: readonly Retailer[],
+  banded: boolean,
+): number {
   const title = "Einkaufszettel";
   page.text(title, MARGIN, MARGIN + 15 * CAP, 15, true, INK);
   const room = WIDTH - textWidth(title, 15, true) - 16;
-  const where = whereLine(options.store, sheetSources(section.items));
+  const where = whereLine(options.store, sources);
   const [store] = fit(where, room, 8.5, false, 1);
   if (store) right(page, store, MARGIN + WIDTH, MARGIN + 15 * CAP, 8.5, false, INK);
-  let top = MARGIN + 18;
-  const count = `${String(section.items.length)} ${section.items.length === 1 ? "Eintrag" : "Einträge"}`;
-  if (section.heading === null) {
-    page.line(MARGIN, top, MARGIN + WIDTH, top, 1, INK);
-    return top + 8;
-  }
-  page.rect(MARGIN, top, WIDTH, 18, SOFT);
-  page.text(section.heading, MARGIN + 7, top + 9 + 11 * CAP * 0.5, 11, true, INK);
-  right(page, count, MARGIN + WIDTH - 7, top + 9 + 8 * CAP * 0.5, 8, false, INK);
-  top += 18;
-  return top + 8;
-}
-
-/** Where the content starts below the head; the same on every page of a section. */
-function contentTop(section: SheetSection): number {
-  return MARGIN + 18 + (section.heading === null ? 8 : 26);
+  if (!banded) page.line(MARGIN, MARGIN + 18, MARGIN + WIDTH, MARGIN + 18, 1, INK);
+  return contentTop(banded);
 }
 
 interface Laid {
@@ -873,38 +973,48 @@ interface Laid {
 }
 
 function lay(options: SheetOptions, pictures: Pictures): Laid {
-  const sections = sheetSections(options.items, options.split, options.today, options.perRetailer);
+  const parts = sheetParts(options.items, options.split, options.perRetailer);
   const sheets: SheetPage[] = [];
-  sections.forEach((section, index) => {
+  parts.forEach((sections, part) => {
     const context = {
       today: options.today,
       pictures,
       showLate: !options.split,
-      named: sheetSources(section.items).length === 1,
+      named: sheetSources(sections.flatMap((section) => section.items)).length === 1,
     };
-    const room = BOTTOM - contentTop(section);
+    const banded = sections.some((section) => section.heading !== null);
+    const room = BOTTOM - contentTop(banded);
+    const cards = (): Block[] =>
+      sections.flatMap((section) => {
+        const blocks = cardBlocks(section.items, context);
+        const band = bandOf(section);
+        const again = bandOf(section, true);
+        if (!band || !again) return blocks;
+        const lead = bandBlock(again);
+        return [bandBlock(band), ...blocks.map((block) => ({ ...block, lead }))];
+      });
     const draws: SheetPage["draw"][] =
       options.layout === "kacheln"
-        ? flow(cardBlocks(section.items, context), room).map(
+        ? flow(cards(), room).map(
             (column) => (page, top, space) => drawColumn(page, column, top, space),
           )
-        : rowPages(rows(section.items, context), room).map(
-            (sheet) => (page, top) => drawRows(page, sheet, top),
-          );
-    // A section without anything still gets its page (an empty list is not printed at all).
+        : rowPages(
+            sections.map((section) => ({ section, rows: rows(section.items, context) })),
+            room,
+          ).map((sheet) => (page, top) => drawRows(page, sheet, top));
+    // A part without anything still gets its page (an empty list is not printed at all).
     for (const draw of draws.length ? draws : [(_: Page, top: number) => top]) {
-      sheets.push({ section: index, draw });
+      sheets.push({ part, banded, draw });
     }
   });
 
   const ends: number[] = [];
   const pages = sheets.map((sheet, i) => {
     const page = new Page();
-    const section = sections[sheet.section] ?? { heading: null, items: [] };
-    const top = drawHead(page, options, section);
-    const footer = footLine(sheetSources(section.items), options.generatedAt);
-    const room = BOTTOM - top;
-    ends.push(sheet.draw(page, top, room));
+    const sources = sheetSources((parts[sheet.part] ?? []).flatMap((section) => section.items));
+    const top = drawHead(page, options, sources, sheet.banded);
+    const footer = footLine(sources, options.generatedAt);
+    ends.push(sheet.draw(page, top, BOTTOM - top));
     const baseline = PAGE_H - MARGIN;
     page.text(footer, MARGIN, baseline, FOOT_SIZE, false, MUTED);
     const number = `Seite ${String(i + 1)}/${String(sheets.length)}`;

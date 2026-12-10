@@ -501,7 +501,7 @@ export function mountShopping(root: HTMLElement, ctx: ShoppingContext): Shopping
     );
     return { input, field };
   };
-  const splitSwitch = printSwitch("Seiten", "Je Starttag eine eigene Seite", (on) => {
+  const splitSwitch = printSwitch("Abschnitte", "Nach Starttag gruppieren", (on) => {
     change(setSplit(list, on), false);
   });
   // Only offered for a list with offers of more than one retailer (see `renderPrint`).
