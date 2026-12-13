@@ -62,7 +62,9 @@ export interface Picture extends Area {
   others?: Area[];
 }
 
-const MIN_SIDE = 25; // smaller images are icons and seals
+const MIN_SIDE = 25; // smaller images are icons and seals,
+const SLIM_SIDE = 20; // … unless it is this wide at least
+const SLIM = 4; // … and so many times as tall as wide: a slim product standing upright
 const SAME_SIZE = 1.5; // two products of one offer differ by no more than this in width or height
 const LARGE_SHARE = 0.5; // up to this, it may be the photograph of the one offer set on it
 const MAX_SHARE = 0.35; // an image over more of the page than this is a background
@@ -88,12 +90,13 @@ const MAX_OTHERS = 3;
 const PACK = 10; // … and the bottles of a crate, drawn from one image, this close
 
 /** Gap between an image and an offer's text; 0 where they overlap. */
-function gap(image: PlacedImage, box: Box): number {
+function gap(image: PlacedImage, box: Box, plain = false): number {
   const dx = Math.max(box.x - image.x1, image.x0 - (box.x + box.width), 0);
   const dy = Math.max(box.y - image.y1, image.y0 - (box.y + box.height), 0);
   // Below its text: the image's middle lies under the text's lower edge. A photograph belongs
-  // to the text at its foot, not to the one above that it reaches under.
-  const below = dx === 0 && (image.y0 + image.y1) / 2 < box.y;
+  // to the text at its foot, not to the one above that it reaches under. `plain` leaves that
+  // out: the distance as it is.
+  const below = !plain && dx === 0 && (image.y0 + image.y1) / 2 < box.y;
   return (
     dx * SIDEWAYS +
     (below ? BELOW_BASE + Math.max(0, box.y - image.y1) * BELOW : dy) +
@@ -176,8 +179,12 @@ interface Candidate {
   far: boolean;
 }
 
-const candidateSize = (image: PlacedImage): boolean =>
-  Math.min(image.x1 - image.x0, image.y1 - image.y0) >= MIN_SIDE;
+const candidateSize = (image: PlacedImage): boolean => {
+  const width = image.x1 - image.x0;
+  const height = image.y1 - image.y0;
+  // A floor lamp or an umbrella is slim; a seal that narrow is not that tall.
+  return Math.min(width, height) >= MIN_SIDE || (width >= SLIM_SIDE && height >= width * SLIM);
+};
 
 /**
  * Drawn at an angle. Most products stand upright; what is strewn over the page at an angle is
@@ -220,6 +227,22 @@ export function lookalikes(pages: readonly PageImages[]): { page: number; index:
 export function choosePictures(
   pages: readonly PageImages[],
   offers: readonly LeafletOffer[],
+): Picture[] {
+  const first = choose(pages, offers, null);
+  // A second look for the offers left without a picture: see `bare` below.
+  const pictured = new Set(first.map((picture) => picture.offer));
+  const bare = new Set(offers.map((_, index) => index).filter((index) => !pictured.has(index)));
+  return bare.size === 0 ? first : choose(pages, offers, bare);
+}
+
+/**
+ * `bare` names the offers that a first pass left without a picture; only they may then take an
+ * image from under their text.
+ */
+function choose(
+  pages: readonly PageImages[],
+  offers: readonly LeafletOffer[],
+  bare: ReadonlySet<number> | null,
 ): Picture[] {
   // An image is only known to be shared from the second page that draws it: on the first one
   // it is told by its size.
@@ -327,6 +350,31 @@ export function choosePictures(
       }
       candidates.push({ page, image, key, fits, claims, far });
     }
+  }
+  // A tile with its text at the top has its picture under the text, where a picture is
+  // unusual: by the rule above such an image is too far from every text. An offer that got no
+  // picture otherwise takes it, where its text stands right over the image and is clearly the
+  // nearest.
+  for (const candidate of bare ? candidates : []) {
+    if (!candidate.far) continue;
+    const { image } = candidate;
+    const [first, second] = candidate.fits
+      .map((fit) => ({
+        ...fit,
+        gap: Math.min(...fit.family.boxes.map((box) => gap(image, box, true))),
+        over: fit.family.boxes.some(
+          (box) => image.y1 <= box.y && image.x0 < box.x + box.width && image.x1 > box.x,
+        ),
+      }))
+      .sort((a, b) => a.gap - b.gap);
+    if (!first?.over || !first.family.offers.every((index) => bare?.has(index))) continue;
+    const longer = Math.max(image.x1 - image.x0, image.y1 - image.y0);
+    if (first.gap > Math.min(REACH, longer * REACH_SHARE)) continue;
+    if (second && second.gap - first.gap < Math.max(CLEAR_MARGIN, first.gap * CLEAR_SHARE)) {
+      continue;
+    }
+    candidate.claims = [{ family: first.family, gap: first.gap, cover: first.cover }];
+    candidate.far = false;
   }
   // The bottles of a crate are one image drawn several times, side by side: one spot, and the
   // picture of the offer any of them belongs to.
