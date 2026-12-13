@@ -1350,3 +1350,74 @@ describe("what Netto's leaflet of the week after showed", () => {
     });
   });
 });
+
+describe("what REWE's leaflet of the week after showed", () => {
+  it("reads a former price set in the price's font over the price", () => {
+    const lamp = [
+      frag(184, 96, 7.5, BOLD, "Lumo"),
+      frag(184, 87, 7.5, BOLD, "Stehleuchte"),
+      frag(184, 78, 7.5, BODY, "je St."),
+      // crossed out: euros and raised cents, smaller than the price below
+      frag(282, 114, 25, DIGITS, "17."),
+      frag(300, 120, 17.5, DIGITS, "99"),
+      frag(267, 55, 41, DIGITS, "9."),
+      frag(285, 64, 28.7, DIGITS, "99"),
+    ];
+    const result = parseLeaflet([page(lamp)], "rewe");
+    expect(result.offers.map((o) => [o.name, o.price, o.oldPrice])).toEqual([
+      ["Lumo Stehleuchte", "9.99", "17.99"],
+    ]);
+    expect(result.unparsed).toEqual([]);
+  });
+
+  it("keeps the price of the tile above apart from the price below it", () => {
+    // Two tiles, one over the other: the upper price is as large as the lower one.
+    const upper = reweTile(
+      18,
+      300,
+      [
+        [true, "Almkäse"],
+        [false, "je 100 g"],
+      ],
+      "1.99",
+    );
+    const lower = reweTile(
+      18,
+      200,
+      [
+        [true, "Bergkäse"],
+        [false, "je 100 g"],
+      ],
+      "0.99",
+    );
+    const result = parseLeaflet([page([...upper, ...lower])], "rewe");
+    expect(result.offers.map((o) => [o.name, o.price, o.oldPrice])).toEqual([
+      ["Almkäse", "1.99", undefined],
+      ["Bergkäse", "0.99", undefined],
+    ]);
+  });
+
+  describe("a tall tile: text at the top, the price at its foot", () => {
+    const text = [
+      frag(411, 872, 7.5, BOLD, "Perlhof"),
+      frag(411, 863, 7.5, BOLD, "Sekt"),
+      frag(411, 854, 7.5, BODY, "je 0,75-l-Fl."),
+      frag(411, 845, 7.5, BODY, "(1 l = 3.72)"),
+    ];
+    const price = [frag(538, 596, 57, DIGITS, "2."), frag(562, 608, 39.9, DIGITS, "79")];
+
+    it("gives the text the price far below it", () => {
+      const result = parseLeaflet([page([...text, ...price])], "rewe");
+      expect(result.offers.map((o) => [o.name, o.price, o.priceCheck])).toEqual([
+        ["Perlhof Sekt", "2.79", "confirmed"],
+      ]);
+      expect(result.unparsed).toEqual([]);
+    });
+
+    it("does not choose between two texts", () => {
+      const second = text.map((item) => ({ ...item, x: item.x - 60 }));
+      const result = parseLeaflet([page([...text, ...second, ...price])], "rewe");
+      expect(result.offers).toEqual([]);
+    });
+  });
+});

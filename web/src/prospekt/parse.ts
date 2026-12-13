@@ -519,9 +519,9 @@ function takeSecondPrices(
 }
 
 /**
- * A former price set like a price: smaller, right before the price on the same baseline and
- * higher than it (REWE crosses it out with a stroke that is not text). It becomes the former
- * price of the price after it.
+ * A former price set like a price: smaller and higher than the price, right before it on the
+ * same baseline or right over it (REWE crosses it out with a stroke that is not text). It
+ * becomes the former price of that price.
  */
 function takeFormerPrices(prices: Price[]): Price[] {
   const former = new Set<Price>();
@@ -531,11 +531,16 @@ function takeFormerPrices(prices: Price[]): Price[] {
         other !== price &&
         !other.choices &&
         other.size <= price.size * 0.75 &&
-        other.x < price.x &&
-        price.x - other.right > -2 &&
-        price.x - other.right <= price.size * 1.2 &&
-        Math.abs(other.y - price.y) < price.size * 0.3 &&
-        Number(other.text) > Number(price.text),
+        Number(other.text) > Number(price.text) &&
+        ((other.x < price.x &&
+          price.x - other.right > -2 &&
+          price.x - other.right <= price.size * 1.2 &&
+          Math.abs(other.y - price.y) < price.size * 0.3) ||
+          // over the price: its baseline above the price's top, the two in one column
+          (other.y >= price.y + price.size * 0.9 &&
+            other.y - price.y <= price.size * 1.8 &&
+            other.x < price.right &&
+            other.right > price.x)),
     );
     if (!before || price.old !== undefined) continue;
     price.old = before.text;
@@ -694,6 +699,8 @@ const BELOW = 0.6;
 const UNDERHANG = 45;
 const CORNER_DROP = 60; // how far under its text a price in the picture's corner may stand
 const CORNER_REACH = 70; // … and how far left of it
+const TALL_DROP = 260; // how far under its text the price of a tall tile may stand,
+const TALL_REACH = 150; // … and how far right of it
 const SIDEWAYS = 0.35; // tiles are wide: a gap to the right counts less than one downwards
 
 /**
@@ -1092,30 +1099,41 @@ function pageOffers(
     const [only, ...more] = row;
     if (only !== undefined && more.length === 0) pairs.push({ p, b: only });
   }
+  // Two layouts the passes above do not reach, both with the picture between text and price.
+  // Only what is still left over is paired this way, and only where one price and one text can
+  // be meant; the text must have a base price, which a note beside a price has not.
+  const product = (block: Block): boolean => block.lines.some((line) => BASE_PRICE.test(line.text));
   // A narrow text column right of the picture, the price under the picture: the price stands
-  // left of its text and below it. Only what is still left over is paired this way, and only
-  // where one price and one text can be meant; the text must have a base price, which a
-  // note beside a price has not.
+  // left of its text and below it.
   const corner = (price: Price, block: Block): boolean =>
-    block.lines.some((line) => BASE_PRICE.test(line.text)) &&
     price.y + price.size < block.bottom &&
     block.bottom - (price.y + price.size) <= CORNER_DROP &&
     price.right <= block.x + OVERHANG &&
     block.x - price.right <= CORNER_REACH;
-  for (const p of pricesLeft()) {
-    const price = prices[p];
-    if (!price) continue;
-    const [only, ...more] = blocksLeft().filter((b) => {
-      const block = blocks[b];
-      return block !== undefined && corner(price, block);
-    });
-    const block = only === undefined ? undefined : blocks[only];
-    if (only === undefined || !block || more.length > 0) continue;
-    const rivals = pricesLeft().filter((q) => {
-      const other = prices[q];
-      return other !== undefined && corner(other, block);
-    });
-    if (rivals.length === 1) pairs.push({ p, b: only });
+  // A tall tile: the text at its top, the picture under the text, the price at its foot, to
+  // the right.
+  const foot = (price: Price, block: Block): boolean =>
+    price.y + price.size < block.bottom &&
+    block.bottom - (price.y + price.size) <= TALL_DROP &&
+    price.right > block.right &&
+    price.x - block.right <= TALL_REACH;
+  for (const fits of [corner, foot]) {
+    const meant = (price: Price, block: Block): boolean => product(block) && fits(price, block);
+    for (const p of pricesLeft()) {
+      const price = prices[p];
+      if (!price) continue;
+      const [only, ...more] = blocksLeft().filter((b) => {
+        const block = blocks[b];
+        return block !== undefined && meant(price, block);
+      });
+      const block = only === undefined ? undefined : blocks[only];
+      if (only === undefined || !block || more.length > 0) continue;
+      const rivals = pricesLeft().filter((q) => {
+        const other = prices[q];
+        return other !== undefined && meant(other, block);
+      });
+      if (rivals.length === 1) pairs.push({ p, b: only });
+    }
   }
   // Where the tile prints only prices for several pieces, the price of one is in the text.
   if (tiered) {

@@ -324,6 +324,54 @@ describe("choosePictures", () => {
   });
 });
 
+describe("pictures off the usual place", () => {
+  it("takes a slim product standing upright, but no slim seal", () => {
+    const offers = [offer("Quux Stehleuchte", 170, 50, 140, 45), offer("Xyzzy Saft", 450, 600)];
+    const [lamp, ...rest] = choosePictures([page([image(229, 57, 253, 229)])], offers);
+    expect(lamp).toMatchObject({ offer: 0, x0: 229, x1: 253 });
+    expect(rest).toEqual([]);
+    expect(choosePictures([page([image(229, 57, 253, 110)])], offers)).toEqual([]);
+  });
+
+  describe("under the text", () => {
+    // Text and price at the top of the tile, the packets below them.
+    const chips = offer("Quux Chips", 330, 846, 245, 80);
+    const packets = [image(334, 610, 484, 809), image(440, 600, 590, 822)];
+
+    it("gives an offer that has no other picture the images under its text", () => {
+      const [picture, ...rest] = choosePictures(
+        [page(packets)],
+        [chips, offer("Xyzzy Saft", 30, 100)],
+      );
+      expect(picture).toMatchObject({ offer: 0, x0: 334, x1: 590 });
+      expect(picture?.images).toHaveLength(2);
+      expect(rest).toEqual([]);
+    });
+
+    it("then settles whose the image between that offer and its neighbour is", () => {
+      // The flat packet stands over the neighbour's text and beside the chips' text.
+      const crispbread = offer("Xyzzy Knäckebrot", 172, 779, 120, 44);
+      const flat = image(168, 871, 307, 912);
+      const pictures = choosePictures([page([flat, ...packets])], [chips, crispbread]);
+      expect(pictures.map((p) => [p.offer, p.x0]).sort()).toEqual([
+        [0, 334],
+        [1, 168],
+      ]);
+    });
+
+    it("leaves the image under the text of an offer that has its picture alone", () => {
+      const cake = offer("Quux Stollen", 330, 846, 245, 80);
+      const own = image(340, 930, 560, 1010);
+      const decoration = image(334, 610, 484, 809);
+      const pictures = choosePictures(
+        [{ ...page([own, decoration]), height: 1100 }],
+        [cake, offer("Xyzzy Saft", 30, 100)],
+      );
+      expect(pictures.map((p) => [p.offer, p.y0])).toEqual([[0, 930]]);
+    });
+  });
+});
+
 describe("drawing a picture", () => {
   it("scales the longer side to the stored size", () => {
     expect(pictureSize({ x0: 0, y0: 0, x1: 100, y1: 50 })).toEqual({
