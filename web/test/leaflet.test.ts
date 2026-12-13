@@ -192,6 +192,24 @@ describe("stored leaflets", () => {
     expect(records.values.size).toBe(0);
   });
 
+  it("keep the prices for several pieces, and nothing else in their place", () => {
+    const [first] = leaflet.offers;
+    const withTiers = (tiers: unknown) => ({
+      ...leaflet,
+      offers: [{ ...first, tiers }, ...leaflet.offers.slice(1)],
+    });
+    const good = [{ from: 2, unit: "Kisten", price: "11.99", appPrice: "10.99" }];
+    expect(parseStored(withTiers(good))?.offers[0]?.tiers).toEqual(good);
+    for (const bad of [
+      "ab 2",
+      [{ from: 1, unit: "Kisten", price: "11.99" }],
+      [{ from: 2, unit: "<b>Kisten</b>", price: "11.99" }],
+      [{ from: 2, unit: "Kisten", price: "billig" }],
+    ]) {
+      expect(parseStored(withTiers(bad))).toBeUndefined();
+    }
+  });
+
   it("lose fields of the wrong kind, not the whole leaflet", () => {
     const loose = parseStored({
       ...leaflet,

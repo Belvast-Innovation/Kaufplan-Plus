@@ -32,6 +32,7 @@ const SECTION_ICONS: readonly (readonly [RegExp, IconName])[] = [
   [/drogerie|tiernahrung/, "soap"],
   [/elektro|büro|medien/, "devices"],
   [/heim|haus/, "chair"],
+  [/geschenkkarten|gutscheine/, "credit_card"],
   [/bekleidung|auto|freizeit|spiel/, "checkroom"],
 ];
 

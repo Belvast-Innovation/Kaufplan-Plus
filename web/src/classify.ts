@@ -22,6 +22,8 @@ export const DEPARTMENTS = {
   electro: "Elektro, Büro, Medien",
   home: "Heim, Haus",
   leisure: "Bekleidung, Auto, Freizeit, Spiel",
+  /** Not one of Kaufland's categories: gift cards and vouchers, which leaflets offer. */
+  vouchers: "Geschenkkarten, Gutscheine",
 } as const;
 
 type DepartmentId = keyof typeof DEPARTMENTS;
@@ -265,6 +267,11 @@ export function guessDepartment(
  * slipper meat. Asked first, by name.
  */
 const LEAFLET_NON_FOOD: readonly Rule<DepartmentId>[] = [
+  // A gift card names a shop or a brand: asked before everything that name might mean.
+  [
+    "vouchers",
+    { name: /geschenkkarte|gutscheinkarte|guthabenkarte|geschenkgutschein|wertgutschein/ },
+  ],
   ["produce", { name: /nordmanntanne|tannenbaum|weihnachtsbote|blumenstrauss/ }],
   [
     "electro",

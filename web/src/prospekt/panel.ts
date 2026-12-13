@@ -331,7 +331,7 @@ export function mountLeafletPanel(root: HTMLElement, options: PanelOptions): Lea
         h(
           "li",
           null,
-          `${count(leaflet.onlineOnly, "Angebot, das", "Angebote, die")} es nur online gibt, ${leaflet.onlineOnly === 1 ? "wurde" : "wurden"} ausgelassen.`,
+          `${count(leaflet.onlineOnly, "Angebot", "Angebote")} nur online oder als Reise ${leaflet.onlineOnly === 1 ? "wurde" : "wurden"} ausgelassen.`,
         ),
       );
     }

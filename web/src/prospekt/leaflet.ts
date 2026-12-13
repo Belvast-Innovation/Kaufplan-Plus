@@ -105,6 +105,19 @@ const isDay = (value: unknown): value is IsoDate =>
 const isPrice = (value: unknown): boolean =>
   typeof value === "string" && /^\d{1,5}\.\d\d$/.test(value);
 
+function isTier(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    Number.isInteger(value.from) &&
+    Number(value.from) >= 2 &&
+    Number(value.from) <= 99 &&
+    typeof value.unit === "string" &&
+    /^\p{L}{1,30}$/u.test(value.unit) &&
+    isPrice(value.price) &&
+    (value.appPrice === undefined || isPrice(value.appPrice))
+  );
+}
+
 function isOffer(value: unknown, retailer: Retailer): value is LeafletOffer {
   if (!isRecord(value) || !isRecord(value.box)) return false;
   const { box } = value;
@@ -122,6 +135,7 @@ function isOffer(value: unknown, retailer: Retailer): value is LeafletOffer {
       (key) => value[key] === undefined || isPrice(value[key]),
     ) &&
     ["validFrom", "validTo"].every((key) => value[key] === undefined || isDay(value[key])) &&
+    (value.tiers === undefined || (Array.isArray(value.tiers) && value.tiers.every(isTier))) &&
     (value.picture === undefined || isPicture(value.picture))
   );
 }

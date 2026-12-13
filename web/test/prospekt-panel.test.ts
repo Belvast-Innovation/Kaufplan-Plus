@@ -126,7 +126,7 @@ describe("the import panel", () => {
     expect(text(".zimport__notes")).toContain("5 Seiten mit Angeboten des Online-Shops");
     expect(text(".zimport__notes")).toContain("S.\u00a046, 47, 66–68");
     expect(text(".zimport__notes")).toContain(
-      "1 Angebot, das es nur online gibt, wurde ausgelassen.",
+      "1 Angebot nur online oder als Reise wurde ausgelassen.",
     );
     expect(text(".zimport__notes")).toContain(
       "3 Seiten ohne Wochenangebote (ständiges Sortiment, Kassenbereich) wurden ausgelassen (S.\u00a033, 34, 41).",

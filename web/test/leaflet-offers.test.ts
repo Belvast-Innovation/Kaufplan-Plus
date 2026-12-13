@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { NO_DEPARTMENT, departmentOf, filterOffers } from "../src/offers";
+import { NO_DEPARTMENT, departmentOf, filterOffers, isMultiBuy } from "../src/offers";
 import { toLeaflet } from "../src/prospekt/leaflet";
 import { basePriceText, leafletOffers } from "../src/prospekt/offers";
 import type { LeafletOffer, Retailer } from "../src/prospekt/parse";
@@ -12,7 +12,7 @@ import {
   sourceOf,
   type ListItem,
 } from "../src/shopping";
-import { secondPrice, whenText } from "../src/ui/shopping";
+import { multiBuyText, secondPrice, whenText } from "../src/ui/shopping";
 
 const box = { x: 0, y: 0, width: 10, height: 10 };
 /** A value of `undefined` leaves the field out, as the parser does. */
@@ -49,6 +49,40 @@ const convert = (offers: LeafletOffer[], retailer: Retailer = "netto") =>
       "2026-12-08",
     ),
   );
+
+describe("prices for several pieces", () => {
+  it("are the offer's note, and make it a multi-buy offer", () => {
+    const [crate, plain] = convert([
+      read("netto", "Malzbräu", {
+        price: "12.99",
+        tiers: [
+          { from: 2, unit: "Kisten", price: "11.99", appPrice: "10.99" },
+          { from: 3, unit: "Kisten", price: "10.99" },
+        ],
+      }),
+      read("netto", "Landbrot"),
+    ]);
+    expect(crate && multiBuyText(crate)).toBe(
+      "ab 2 Kisten je 11,99 € (mit App 10,99 €); ab 3 Kisten je 10,99 €",
+    );
+    expect(crate && isMultiBuy(crate)).toBe(true);
+    expect(plain && multiBuyText(plain)).toBeNull();
+    expect(plain && isMultiBuy(plain)).toBe(false);
+  });
+});
+
+describe("gift cards", () => {
+  it("get a category of their own, by name or by the page's heading", () => {
+    const [byName, byHeading, sausage] = convert([
+      read("netto", "Bahnland Geschenkkarte"),
+      read("netto", "Spielewelt Karte", { section: "Karten" }),
+      read("netto", "Bratwurst"),
+    ]);
+    expect(byName && departmentOf(byName)).toBe("Geschenkkarten, Gutscheine");
+    expect(byHeading && departmentOf(byHeading)).toBe("Geschenkkarten, Gutscheine");
+    expect(sausage && departmentOf(sausage)).not.toBe("Geschenkkarten, Gutscheine");
+  });
+});
 
 describe("basePriceText", () => {
   it("turns Netto's base prices into the site's form", () => {
