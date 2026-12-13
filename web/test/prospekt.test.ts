@@ -1206,3 +1206,120 @@ describe("assign", () => {
     expect(assign([[], []], 75)).toEqual([]);
   });
 });
+
+describe("what Netto's leaflet of the week after showed", () => {
+  const header = [frag(172, 769, 16, NAME, "Montag 14.12. – Samstag 19.12.26")];
+  const price = (x: number, y: number, text: string, size = 37): Fragment[] => {
+    const [euros = "", cents = ""] = text.split(".");
+    return [
+      frag(x, y, size, NAME, `${euros}.`),
+      frag(x + size * 0.6, y + size * 0.3, size * 0.58, NAME, cents),
+    ];
+  };
+
+  it("does not take the saving on a sticker for the price", () => {
+    const items = [
+      ...header,
+      frag(300, 600, 9, NAME, "Perlhof Sekt"),
+      frag(300, 591, 7.5, TEXT, "0,75 Liter"),
+      frag(300, 582, 7, TEXT, "(3.32 / l)"),
+      // the sticker "2.50 SPAREN" over the price
+      { ...frag(330, 550, 21.5, NAME, "2.50"), width: 44 },
+      { ...frag(329, 536, 13.5, NAME, "SPAREN"), width: 46 },
+      frag(299, 485, 56.5, NAME, "2."),
+      frag(335, 502, 32.8, NAME, "49"),
+    ];
+    const result = parseLeaflet([page(items)], "netto");
+    expect(result.offers.map((o) => [o.name, o.price, o.priceCheck])).toEqual([
+      ["Perlhof Sekt", "2.49", "confirmed"],
+    ]);
+    expect(result.unparsed).toEqual([]);
+  });
+
+  it("does not take the saving in a headline for a price", () => {
+    const items = [
+      ...header,
+      frag(24, 709, 30, NAME, "12."),
+      frag(60, 709, 30, NAME, "–"),
+      frag(84, 709, 30, NAME, "sparen"),
+      ...nettoTile(40, 600, ["Malzbräu"], ["20 x 0,5 Liter", "(1.05 / l)"], "10.49"),
+    ];
+    const result = parseLeaflet([page(items)], "netto");
+    expect(result.offers.map((o) => [o.name, o.price])).toEqual([["Malzbräu", "10.49"]]);
+    expect(result.unparsed).toEqual([]);
+  });
+
+  it("takes the price of one piece where the tile prints prices for several", () => {
+    const tier = (x: number, from: string, text: string): Fragment[] => [
+      frag(x + 14, 585, 12, NAME, `ab ${from}`),
+      frag(x + 4, 572, 12, NAME, "Dosen je"),
+      ...price(x, 536, text),
+    ];
+    const items = [
+      ...header,
+      frag(26, 618, 9, NAME, "Wachmacher"),
+      frag(26, 608, 7.5, TEXT, "0,33 Liter zzgl. Pfand"),
+      { ...frag(26, 599, 7.5, TEXT, "Einzelpreis: 0.89"), width: 56 },
+      frag(84, 599, 7, TEXT, "(2.70 / l)"),
+      frag(26, 590, 7.5, TEXT, "ab 2 Dosen"),
+      frag(67, 590, 7, TEXT, "(2.09 / l)"),
+      ...tier(161, "2", "0.69"),
+      ...tier(324, "4", "0.59"),
+    ];
+    const result = parseLeaflet([page(items)], "netto");
+    expect(result.offers.map((o) => [o.name, o.price, o.priceCheck])).toEqual([
+      ["Wachmacher", "0.89", "confirmed"],
+    ]);
+    expect(result.unparsed).toEqual([]);
+  });
+
+  it("reads a price per kilogram as that, whatever weights the text names", () => {
+    const items = [
+      ...header,
+      frag(383, 478, 9, NAME, "Hofgans"),
+      frag(383, 468, 7.5, TEXT, "tiefgefroren"),
+      frag(383, 459, 7.5, TEXT, "Gewichte z.B. 4kg"),
+      frag(383, 450, 7, TEXT, "(8.99 / kg)"),
+      { ...frag(498, 450, 12.5, NAME, "pro"), width: 18 },
+      { ...frag(520, 450, 12.5, NAME, "kg"), width: 12 },
+      frag(492, 414, 37, NAME, "8."),
+      frag(514, 425, 21.5, NAME, "99"),
+    ];
+    const [offer] = parseLeaflet([page(items)], "netto").offers;
+    expect(offer).toMatchObject({ name: "Hofgans", price: "8.99", unit: "pro kg" });
+    expect(offer?.priceCheck).toBe("confirmed");
+  });
+
+  describe("a narrow text right of the picture, the price under the picture", () => {
+    const text = [
+      frag(503, 219, 9, NAME, "Röstmeister"),
+      frag(503, 209, 7.5, TEXT, "Kaffee"),
+      frag(503, 200, 7.5, TEXT, "500 g"),
+      frag(503, 191, 7, TEXT, "(11.98 / kg)"),
+    ];
+    const cornerPrice = [frag(440, 132, 23.5, NAME, "5."), frag(454, 139, 13.6, NAME, "99")];
+
+    it("gives the text the price left under it", () => {
+      const result = parseLeaflet([page([...header, ...text, ...cornerPrice])], "netto");
+      expect(result.offers.map((o) => [o.name, o.price, o.priceCheck])).toEqual([
+        ["Röstmeister", "5.99", "confirmed"],
+      ]);
+      expect(result.unparsed).toEqual([]);
+    });
+
+    it("leaves a note without a base price alone", () => {
+      const note = [
+        frag(503, 219, 9, NAME, "In deiner Filiale"),
+        frag(503, 209, 7.5, TEXT, "an der Kasse"),
+      ];
+      const result = parseLeaflet([page([...header, ...note, ...cornerPrice])], "netto");
+      expect(result.offers).toEqual([]);
+    });
+
+    it("does not choose between two texts", () => {
+      const second = text.map((item) => ({ ...item, x: item.x + 25, y: item.y + 2 }));
+      const result = parseLeaflet([page([...header, ...text, ...second, ...cornerPrice])], "netto");
+      expect(result.offers).toEqual([]);
+    });
+  });
+});
