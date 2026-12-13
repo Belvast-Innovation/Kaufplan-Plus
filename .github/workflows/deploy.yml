@@ -1,0 +1,109 @@
+name: Deploy
+
+# Builds the site and uploads it to Cloudflare, where only signed-in visitors can open it.
+#
+# This repository does not scrape. The Kaufland data comes from the `data` branch of the project
+# this one is built on, which scans once a day; reading that branch costs Kaufland no request.
+# So the site is rebuilt on a schedule, shortly after that scan usually lands (about 09:00 to
+# 10:00 Berlin time), and once more in the afternoon in case it was late.
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "23 9,13 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+env:
+  DATA_REPOSITORY: hannesgao/Kaufland-Extra-Finder
+
+jobs:
+  deploy:
+    name: Deploy to Cloudflare
+    # Scheduled runs only in this repository, not in forks of it.
+    if: github.repository == 'Belvast-Innovation/Kaufplan-Plus'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read # checkout, and the date of the release
+    environment:
+      name: cloudflare
+      url: https://kpp.belvast.de/
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out the data
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ env.DATA_REPOSITORY }}
+          ref: data
+          path: data-branch
+          persist-credentials: false
+      - name: Check the data
+        id: data
+        run: |
+          # Without extra.json there is nothing to build: fail, the site stays as it is.
+          test -f data-branch/extra.json
+          git -C data-branch log -1 --format='data: %s (%cI)'
+          # Optional parts: a tab without its file says that nothing is available yet.
+          if [ -f data-branch/cards.json ]; then
+            echo "cards=$GITHUB_WORKSPACE/data-branch/cards.json" >> "$GITHUB_OUTPUT"
+          fi
+          if [ -f data-branch/deals.json ]; then
+            echo "deals=$GITHUB_WORKSPACE/data-branch/deals.json" >> "$GITHUB_OUTPUT"
+          fi
+          if [ -f data-branch/offers/catalog.json ]; then
+            echo "offers=$GITHUB_WORKSPACE/data-branch/offers" >> "$GITHUB_OUTPUT"
+          fi
+      # The footer shows when this version was released; unreleased versions show the build time.
+      - name: Look up the release of this version
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="$(jq -r .version web/package.json)"
+          published="$(gh release view "v$version" --repo "$GITHUB_REPOSITORY" --json publishedAt --jq '.publishedAt // ""' 2>/dev/null || true)"
+          echo "v$version released: ${published:-not yet}"
+          echo "published_at=$published" >> "$GITHUB_OUTPUT"
+      # No dependency cache in the build that is published.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: web/.nvmrc
+          package-manager-cache: false
+      - name: Build
+        working-directory: web
+        env:
+          KEF_EXTRA_JSON: ${{ github.workspace }}/data-branch/extra.json
+          KEF_CARDS_JSON: ${{ steps.data.outputs.cards }}
+          KEF_DEALS_JSON: ${{ steps.data.outputs.deals }}
+          KEF_OFFERS_DIR: ${{ steps.data.outputs.offers }}
+          KEF_RELEASED_AT: ${{ steps.release.outputs.published_at }}
+        run: |
+          npm ci
+          npm run build
+      # The build never sees the Cloudflare token: only this step does. The CLI is pinned by
+      # deploy/package-lock.json; its install scripts are not needed to upload files.
+      - name: Upload to Cloudflare
+        working-directory: deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CF_SEND_TELEMETRY: "false"
+        run: |
+          npm ci --ignore-scripts
+          npx cf deploy ../web/dist
+      # The site must never be reachable without signing in.
+      - name: Check that the site asks for a sign-in
+        run: |
+          status="$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 https://kpp.belvast.de/)"
+          echo "https://kpp.belvast.de/ answers $status without a sign-in"
+          if [ "$status" != 302 ]; then
+            echo "::error::Expected a redirect to the sign-in (302), got $status. Check the Access application for kpp.belvast.de."
+            exit 1
+          fi

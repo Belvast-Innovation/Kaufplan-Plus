@@ -16,6 +16,7 @@ htmlcov/
 # Node / Vite
 node_modules/
 web/dist/
+deploy/.cloudflare/
 .vite/
 *.tsbuildinfo
 .eslintcache

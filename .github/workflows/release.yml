@@ -1,9 +1,9 @@
 name: Release
 
 # Runs when a GitHub Release is published (or by hand for an existing tag): checks that the tag
-# matches the versions in web/package.json and scraper/pyproject.toml, then starts a deploy-only
-# run of scrape-and-deploy.yml on main, so the footer shows this release's date. (The Pages
-# environment only accepts deployments from main, not from a tag.)
+# matches the versions in web/package.json and scraper/pyproject.toml, then starts deploy.yml on
+# main, so the footer shows this release's date. (The deployment environment only accepts
+# deployments from main, not from a tag.)
 on:
   release:
     types: [published]
@@ -23,7 +23,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read # checkout
-      actions: write # start the deploy-only run
+      actions: write # start the deployment
     env:
       TAG: ${{ github.event.release.tag_name || inputs.tag }}
     steps:
@@ -43,4 +43,4 @@ jobs:
       - name: Redeploy from main with the release date
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh workflow run scrape-and-deploy.yml --repo "$GITHUB_REPOSITORY" --ref main -f mode=deploy
+        run: gh workflow run deploy.yml --repo "$GITHUB_REPOSITORY" --ref main

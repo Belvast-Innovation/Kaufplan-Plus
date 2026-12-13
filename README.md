@@ -23,9 +23,10 @@ and widens it from Kaufland to further German supermarket chains: REWE, EDEKA an
 Everything below describes what exists today: the Kaufland part taken over from Kaufland Extra
 Finder (version 0.6.0, with its later changes up to 0.7.2), and the import of REWE and Netto
 leaflets. Nothing is fetched from REWE or Netto: you download the weekly leaflet as a PDF from
-the retailer yourself, and the site reads that file in your browser. Names in the code still come from there (`kef-scrape`, `KEF_*` variables, the
-`/Kaufland-Extra-Finder/` base path) and will change as the project is reworked for several
-retailers. This repository does not publish a site yet; the Kaufland part is live at
+the retailer yourself, and the site reads that file in your browser. Names in the code still
+come from there (`kef-scrape`, `KEF_*` variables) and will change as the project is reworked for
+several retailers. A test version of this site is deployed, but it is not public: it opens only
+after a sign-in. The Kaufland part is live at
 [hannesgao.github.io/Kaufland-Extra-Finder](https://hannesgao.github.io/Kaufland-Extra-Finder/)
 (German UI).
 
@@ -528,11 +529,25 @@ KEF_EXTRA_JSON=fixtures/extra.json npm run build && npm run preview
 
 ## CI/CD (`.github/workflows/`)
 
-| Workflow                | Trigger                          | What it does                                                                                                                                                                                            |
-| ----------------------- | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ci.yml`                | pull requests, push to `main`    | Scraper and scripts (ruff, mypy, pytest) and web (lint, typecheck, format, tests, build with the fixture). The job `ci` sums them up and is the required check for `main`.                              |
-| `scrape-and-deploy.yml` | schedule, manual, push to `main` | Scrapes all stores, commits the output to the `data` branch and deploys the site to GitHub Pages. On push to `main`, and when run manually with `mode=deploy`, it only redeploys with the current data. |
-| `release.yml`           | GitHub Release published, manual | Checks that the release tag matches the versions of web and scraper, then starts a deploy-only run so the footer shows the release date.                                                                |
+| Workflow                | Trigger                          | What it does                                                                                                                                                               |
+| ----------------------- | -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ci.yml`                | pull requests, push to `main`    | Scraper and scripts (ruff, mypy, pytest) and web (lint, typecheck, format, tests, build with the fixture). The job `ci` sums them up and is the required check for `main`. |
+| `deploy.yml`            | push to `main`, schedule, manual | Builds the site with the Kaufland data of the `data` branch of Kaufland Extra Finder and uploads it to Cloudflare (see below).                                             |
+| `scrape-and-deploy.yml` | disabled                         | Taken over from Kaufland Extra Finder and kept unchanged; it is disabled in this repository, which does not scrape (see below).                                            |
+| `release.yml`           | GitHub Release published, manual | Checks that the release tag matches the versions of web and scraper, then starts `deploy.yml` so the footer shows the release date.                                        |
+
+**Deployment.** The test version is a Cloudflare Worker that only serves the files of `web/dist`;
+its configuration is `deploy/cloudflare.config.ts`, and `deploy/` pins the Cloudflare CLI (`cf`)
+that uploads them. Only the custom domain serves the site, and Cloudflare Access lets in signed-in
+visitors only (configured in Cloudflare, not in this repository); the workflow fails if the site
+answers without asking for a sign-in. It needs the secrets `CLOUDFLARE_API_TOKEN` and
+`CLOUDFLARE_ACCOUNT_ID` in the environment `cloudflare`.
+
+This repository does not scrape: two projects scanning every Kaufland store each day would double
+the requests for the same data. `deploy.yml` reads the `data` branch of Kaufland Extra Finder
+instead and runs twice a day, after that project's daily scan. If the format of that data changes,
+the build fails and the site stays as it was until the change is taken over here. The rest of this
+section describes `scrape-and-deploy.yml` as it runs in Kaufland Extra Finder.
 
 **Schedule.** Once a day, as soon as possible after 03:30 Berlin time. Since 12.10.2026 Kaufland's
 offer week runs Monday to Saturday (before: Thursday to Wednesday), so no Extra leaflet is valid on
