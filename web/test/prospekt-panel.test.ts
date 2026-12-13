@@ -129,7 +129,7 @@ describe("the import panel", () => {
       "1 Angebot, das es nur online gibt, wurde ausgelassen.",
     );
     expect(text(".zimport__notes")).toContain(
-      "3 Seiten mit dem ständigen Sortiment („Dauerhaft im Sortiment“) wurden ausgelassen (S.\u00a033, 34, 41).",
+      "3 Seiten ohne Wochenangebote (ständiges Sortiment, Kassenbereich) wurden ausgelassen (S.\u00a033, 34, 41).",
     );
     const check = root.querySelector(".zimport__details--check");
     expect(check?.textContent).toContain(

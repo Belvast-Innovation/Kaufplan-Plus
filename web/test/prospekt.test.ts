@@ -731,6 +731,27 @@ describe("Netto's validity headers", () => {
     expect(result.unparsed).toEqual([]);
   });
 
+  it.each([
+    "Dauerhaft im Dezember",
+    "Jede Woche neu entdecken!",
+    "Jede Woche neu entdecken",
+    "im Kassenbereich entdecken",
+  ])("leaves out a page headed %s", (header) => {
+    const items = [frag(212, 769, 16, NAME, header), ...bread];
+    expect(parseLeaflet([page(items)], "netto")).toMatchObject({ offers: [], regularPages: [1] });
+  });
+
+  it("keeps a page of the week whose slogan says that prices stay low", () => {
+    const items = [
+      frag(169, 769, 16, NAME, "Montag 07.12. – Samstag 12.12.26"),
+      frag(30, 700, 25, NAME, "dauerhaft gesenkt."),
+      ...bread,
+    ];
+    const result = parseLeaflet([page(items)], "netto");
+    expect(result.offers.map((o) => [o.name, o.validFrom])).toEqual([["Landbrot", "2026-12-07"]]);
+    expect(result.regularPages).toEqual([]);
+  });
+
   it("does not carry a validity over to a page without a header", () => {
     const first = [frag(169, 769, 16, NAME, "Montag 07.12. – Samstag 12.12.26"), ...bread];
     const second = nettoTile(26, 520, ["Butterkeks"], ["200 g"], "0.99");

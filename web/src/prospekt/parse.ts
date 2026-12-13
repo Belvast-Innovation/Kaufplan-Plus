@@ -97,7 +97,10 @@ export interface LeafletResult {
   unparsed: Unparsed[];
   /** Pages left out because they advertise the retailer's online shop or travel agency. */
   skippedPages: number[];
-  /** Pages left out because they show the regular assortment, not offers of the week. */
+  /**
+   * Pages left out because they show no offers of the week: the regular assortment and the
+   * shelves the leaflet shows without a date.
+   */
   regularPages: number[];
   /** Offers on other pages left out because they are sold online only. */
   onlineOnly: number;
@@ -142,6 +145,14 @@ interface Profile {
 const QUANTITY =
   "(?:\\d+ x )*(?:ca\\. )?\\d[\\d.,]*(?: ?– ?\\d[\\d.,]*)? ?(?:g|kg|ml|cl|l|Liter|Stück|St\\.|m|Blatt|Rollen|Tabs|WL)\\b";
 
+/**
+ * Headers of Netto's pages that show no offers of the week: the regular assortment ("Dauerhaft
+ * im Sortiment", "Dauerhaft im Dezember"), and the shelves that change weekly or stand at the
+ * checkout, which the leaflet shows without a date. A header is a line of its own; "dauerhaft
+ * gesenkt" in a slogan is not one.
+ */
+const REGULAR_PAGE = /^(?:Dauerhaft\b|Jede Woche neu entdecken|im Kassenbereich entdecken)/m;
+
 const PROFILES: Record<Retailer, Profile> = {
   rewe: {
     fonts: /REWE(?:Preisschrift|Mato)/,
@@ -177,7 +188,7 @@ const PROFILES: Record<Retailer, Profile> = {
       sticker: /^online-(?:kracher)?$/i,
     },
     validity: (text) => {
-      if (text.includes("Dauerhaft im Sortiment")) return "permanent";
+      if (REGULAR_PAGE.test(text)) return "permanent";
       const iso = (day: string, month: string, year: string): IsoDate =>
         `${year.length === 2 ? `20${year}` : year}-${month.padStart(2, "0")}-${day.padStart(2, "0")}`;
       // "Montag 07.12. – Samstag 12.12.26"
@@ -1303,7 +1314,7 @@ export function parseLeaflet(pages: readonly LeafletPage[], retailer: Retailer):
     }
     // A page without a header says nothing: the validity of the page before is not its own.
     const validity = profile.validityPerPage ? profile.validity(headerOf(page)) : whole;
-    // "Dauerhaft im Sortiment": what the store always has, at its usual price.
+    // What the store always has, at its usual price.
     if (validity === "permanent") {
       regularPages.push(page.page);
       continue;

@@ -322,7 +322,7 @@ export function mountLeafletPanel(root: HTMLElement, options: PanelOptions): Lea
         h(
           "li",
           null,
-          `${count(leaflet.regularPages.length, "Seite", "Seiten")} mit dem ständigen Sortiment („Dauerhaft im Sortiment“) ${leaflet.regularPages.length === 1 ? "wurde" : "wurden"} ausgelassen (${pageList(leaflet.regularPages)}).`,
+          `${count(leaflet.regularPages.length, "Seite", "Seiten")} ohne Wochenangebote (ständiges Sortiment, Kassenbereich) ${leaflet.regularPages.length === 1 ? "wurde" : "wurden"} ausgelassen (${pageList(leaflet.regularPages)}).`,
         ),
       );
     }
