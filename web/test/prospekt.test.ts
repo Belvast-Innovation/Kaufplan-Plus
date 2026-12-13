@@ -719,10 +719,16 @@ describe("Netto's validity headers", () => {
     expect(offer).not.toHaveProperty("validTo");
   });
 
-  it("marks the offers of a page of the regular assortment", () => {
-    const offer = dated("Dauerhaft im Sortiment");
-    expect(offer?.permanent).toBe(true);
-    expect(offer).not.toHaveProperty("validFrom");
+  it("leaves out a page of the regular assortment and says which", () => {
+    const regular = [frag(212, 769, 16, NAME, "Dauerhaft im Sortiment"), ...bread];
+    const week = [
+      frag(169, 769, 16, NAME, "Montag 07.12. – Samstag 12.12.26"),
+      ...nettoTile(26, 520, ["Butterkeks"], ["200 g"], "0.99"),
+    ];
+    const result = parseLeaflet([page(regular, 1), page(week, 2), page(regular, 3)], "netto");
+    expect(result.offers.map((o) => o.name)).toEqual(["Butterkeks"]);
+    expect(result.regularPages).toEqual([1, 3]);
+    expect(result.unparsed).toEqual([]);
   });
 
   it("does not carry a validity over to a page without a header", () => {

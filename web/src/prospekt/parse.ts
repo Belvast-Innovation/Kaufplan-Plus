@@ -72,7 +72,10 @@ export interface LeafletOffer {
   validFrom?: IsoDate;
   /** Absent where the leaflet only says from when ("ab Samstag"). */
   validTo?: IsoDate;
-  /** On a page of the regular assortment ("Dauerhaft im Sortiment"): not a weekly offer. */
+  /**
+   * On a page of the regular assortment ("Dauerhaft im Sortiment"): not a weekly offer. Such
+   * pages are left out now; leaflets imported before may still hold offers with this mark.
+   */
   permanent?: true;
   /** Text and price together, in page coordinates. */
   box: Box;
@@ -94,6 +97,8 @@ export interface LeafletResult {
   unparsed: Unparsed[];
   /** Pages left out because they advertise the retailer's online shop or travel agency. */
   skippedPages: number[];
+  /** Pages left out because they show the regular assortment, not offers of the week. */
+  regularPages: number[];
   /** Offers on other pages left out because they are sold online only. */
   onlineOnly: number;
 }
@@ -1281,6 +1286,7 @@ export function parseLeaflet(pages: readonly LeafletPage[], retailer: Retailer):
   const unparsed: Unparsed[] = [];
   const seen = new Set<string>();
   const skippedPages: number[] = [];
+  const regularPages: number[] = [];
   let onlineOnly = 0;
   const online = profile.online;
   for (const page of pages) {
@@ -1297,6 +1303,11 @@ export function parseLeaflet(pages: readonly LeafletPage[], retailer: Retailer):
     }
     // A page without a header says nothing: the validity of the page before is not its own.
     const validity = profile.validityPerPage ? profile.validity(headerOf(page)) : whole;
+    // "Dauerhaft im Sortiment": what the store always has, at its usual price.
+    if (validity === "permanent") {
+      regularPages.push(page.page);
+      continue;
+    }
     const found = pageOffers(page, retailer, validity);
     for (const offer of found.offers) {
       const key = [offer.name, offer.unit ?? "", offer.price].join("|").toLowerCase();
@@ -1307,5 +1318,13 @@ export function parseLeaflet(pages: readonly LeafletPage[], retailer: Retailer):
     unparsed.push(...found.unparsed);
     onlineOnly += found.onlineOnly;
   }
-  return { retailer, pages: pages.length, offers, unparsed, skippedPages, onlineOnly };
+  return {
+    retailer,
+    pages: pages.length,
+    offers,
+    unparsed,
+    skippedPages,
+    regularPages,
+    onlineOnly,
+  };
 }

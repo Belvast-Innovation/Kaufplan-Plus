@@ -317,6 +317,15 @@ export function mountLeafletPanel(root: HTMLElement, options: PanelOptions): Lea
         ),
       );
     }
+    if (leaflet.regularPages.length) {
+      notes.push(
+        h(
+          "li",
+          null,
+          `${count(leaflet.regularPages.length, "Seite", "Seiten")} mit dem ständigen Sortiment („Dauerhaft im Sortiment“) ${leaflet.regularPages.length === 1 ? "wurde" : "wurden"} ausgelassen (${pageList(leaflet.regularPages)}).`,
+        ),
+      );
+    }
     if (leaflet.onlineOnly) {
       notes.push(
         h(

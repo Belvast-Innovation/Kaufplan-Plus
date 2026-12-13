@@ -29,6 +29,7 @@ const result = (offers: LeafletOffer[]): LeafletResult => ({
   offers,
   unparsed: [{ page: 3, kind: "price", text: "2.99" }],
   skippedPages: [9],
+  regularPages: [5, 6],
   onlineOnly: 1,
 });
 

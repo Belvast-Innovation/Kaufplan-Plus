@@ -23,7 +23,15 @@ const offer = (
 });
 const leaflet = (retailer: Retailer, offers: LeafletOffer[], fileName = "a.pdf"): ImportedLeaflet =>
   toLeaflet(
-    { retailer, pages: 30, offers, unparsed: [], skippedPages: [], onlineOnly: 0 },
+    {
+      retailer,
+      pages: 30,
+      offers,
+      unparsed: [],
+      skippedPages: [],
+      regularPages: [],
+      onlineOnly: 0,
+    },
     fileName,
     TODAY,
   );
@@ -108,6 +116,7 @@ describe("the import panel", () => {
         offer("netto", "Landbrot", { priceCheck: "confirmed" }),
       ]),
       skippedPages: [46, 47, 66, 67, 68],
+      regularPages: [33, 34, 41],
       onlineOnly: 1,
       unparsed: [{ page: 9, kind: "text", text: "Butter | (7.96 / kg)" }],
     };
@@ -118,6 +127,9 @@ describe("the import panel", () => {
     expect(text(".zimport__notes")).toContain("S.\u00a046, 47, 66–68");
     expect(text(".zimport__notes")).toContain(
       "1 Angebot, das es nur online gibt, wurde ausgelassen.",
+    );
+    expect(text(".zimport__notes")).toContain(
+      "3 Seiten mit dem ständigen Sortiment („Dauerhaft im Sortiment“) wurden ausgelassen (S.\u00a033, 34, 41).",
     );
     const check = root.querySelector(".zimport__details--check");
     expect(check?.textContent).toContain(
