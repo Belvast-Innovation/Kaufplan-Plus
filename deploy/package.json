@@ -1,0 +1,9 @@
+{
+  "name": "kaufplan-plus-deploy",
+  "private": true,
+  "type": "module",
+  "description": "Uploads the built site (web/dist) to Cloudflare.",
+  "devDependencies": {
+    "cf": "1.1.0"
+  }
+}
