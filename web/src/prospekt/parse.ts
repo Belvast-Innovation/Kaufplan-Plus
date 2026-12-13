@@ -67,6 +67,8 @@ export interface LeafletOffer {
   appPrice?: string;
   /** The lower price for holders of the PAYBACK card, where the leaflet prints one. */
   paybackPrice?: string;
+  /** Lower prices from a number of pieces on ("ab 2 Kisten je 11.99"), fewest first. */
+  tiers?: Tier[];
   /** The leaflet's own heading of the page, e.g. "Fleisch & Wurst". */
   section?: string;
   validFrom?: IsoDate;
@@ -81,6 +83,15 @@ export interface LeafletOffer {
   box: Box;
   /** The product's picture from the leaflet, small, as a JPEG data URL. Added by the import. */
   picture?: string;
+}
+
+/** The price of one piece when at least `from` are bought. */
+export interface Tier {
+  from: number;
+  /** What is counted, as printed: "Kisten", "Dosen". */
+  unit: string;
+  price: string;
+  appPrice?: string;
 }
 
 export interface Unparsed {
@@ -102,7 +113,7 @@ export interface LeafletResult {
    * shelves the leaflet shows without a date.
    */
   regularPages: number[];
-  /** Offers on other pages left out because they are sold online only. */
+  /** Offers on other pages left out: sold online only, or trips of the travel agency. */
   onlineOnly: number;
 }
 
@@ -134,9 +145,10 @@ interface Profile {
   section?: RegExp;
   /**
    * What is not sold in the stores: a page with `page` as a headline or `section` as its
-   * heading is left out, and so is the offer next to a `sticker` on any other page.
+   * heading is left out, and so is the offer next to a `sticker` on any other page. A price
+   * with `travel` words near it is a trip of the travel agency, on whatever page.
    */
-  online?: { page: RegExp; section: RegExp; sticker: RegExp };
+  online?: { page: RegExp; section: RegExp; sticker: RegExp; travel: RegExp };
   /** Validity printed in the leaflet: the whole leaflet (`first`) or page by page. */
   validity: (text: string) => Validity | undefined;
   validityPerPage: boolean;
@@ -186,6 +198,7 @@ const PROFILES: Record<Retailer, Profile> = {
       section: /^(?:Online|Reise)$/,
       // "Online-Kracher", in one line or two; "auch online" marks what the stores sell too.
       sticker: /^online-(?:kracher)?$/i,
+      travel: /\bReisecode\b|netto-reisen\.de|Hotelgutschein|^Gesamtpreis für$/,
     },
     validity: (text) => {
       if (REGULAR_PAGE.test(text)) return "permanent";
@@ -247,6 +260,7 @@ const MIN_WHOLE_PRICE_SIZE = 20;
 const MAX_PRICE = 10000;
 const HEADER_SIZE = 12;
 const HEADLINE_SIZE = 15; // the shop's address as a page's headline; stickers print it smaller
+const TRAVEL_REACH = 250; // how far from a trip's price its booking code may stand
 const ONLINE_REACH = 300; // an "online only" banner may stand this far above its offer's text
 
 const EUROS = /^(?:\d{1,4}|\d{1,3}\.\d{3})\.$/; // "3.", "1299.", "1.499."
@@ -425,8 +439,8 @@ function hasSticker(price: Price, items: readonly Fragment[], text: RegExp): boo
   );
 }
 
-const TIER_FROM = /^ab \d{1,2}$/; // "ab 2" over "Dosen je"
-const TIER_EACH = /^\p{L}+ je$/u;
+const TIER_FROM = /^ab (\d{1,2})$/; // "ab 2" over "Dosen je"
+const TIER_EACH = /^(\p{L}+) je$/u;
 const SINGLE_PRICE = /^Einzelpreis:? ?(\d{1,3}\.\d\d)\b/;
 
 /**
@@ -435,6 +449,27 @@ const SINGLE_PRICE = /^Einzelpreis:? ?(\d{1,3}\.\d\d)\b/;
  */
 function isTier(price: Price, items: readonly Fragment[]): boolean {
   return hasSticker(price, items, TIER_FROM) && hasSticker(price, items, TIER_EACH);
+}
+
+/** What the sticker over a price for several pieces says. */
+function tierOf(price: Price, items: readonly Fragment[]): Tier | undefined {
+  const over = (text: RegExp): string | undefined =>
+    items
+      .filter(
+        (item) =>
+          text.test(item.text) &&
+          Math.abs(item.x - price.x) < price.size * 1.5 &&
+          item.y > price.y &&
+          item.y - price.y < price.size * 2,
+      )
+      .map((item) => text.exec(item.text)?.[1])
+      .find((found) => found !== undefined);
+  const from = Number(over(TIER_FROM));
+  const unit = over(TIER_EACH);
+  if (!(from >= 2) || !unit || price.choices) return undefined;
+  const tier: Tier = { from, unit, price: price.text };
+  if (price.app && Number(price.app) < Number(price.text)) tier.appPrice = price.app;
+  return tier;
 }
 
 const PER_AMOUNT = /\bpro (100 ?g|kg)\b/;
@@ -963,7 +998,8 @@ function pageOffers(
   const orphans = second.orphans;
   // The prices for several pieces go, with the app prices that belong to them.
   const single = second.regular.filter((price) => !isTier(price, page.items));
-  const tiered = single.length < second.regular.length;
+  const tierPrices = second.regular.filter((price) => isTier(price, page.items));
+  const tiered = tierPrices.length > 0;
   const prices = takeFormerPrices(single);
   // A tile may print only the second price large and the regular one in the text ("Preis ohne
   // App: 3.49"): the second price then stands in for the price, with the regular one as text.
@@ -1148,6 +1184,10 @@ function pageOffers(
   }
   const offers: LeafletOffer[] = [];
   const unparsed: Unparsed[] = [];
+  // A trip of the travel agency on a page of the stores is left out like the agency's pages:
+  // told by the words of its text, or of what stands near its price.
+  let trips = 0;
+  const travel = profile.online?.travel;
   const pricesDone = new Set<number>();
   const blocksDone = new Set<number>();
   for (const { p, b } of pairs) {
@@ -1156,6 +1196,10 @@ function pageOffers(
     if (!price || !block || pricesDone.has(p) || blocksDone.has(b)) continue;
     pricesDone.add(p);
     blocksDone.add(b);
+    if (travel && block.lines.some((line) => travel.test(line.text))) {
+      trips++;
+      continue;
+    }
     const name = tidy(joinLines(block.lines.filter(profile.isName).map((line) => line.text)));
     const details = block.lines.filter((line) => !profile.isName(line)).map((line) => line.text);
     // Of two prices on one spot, only the base price can tell which one shows.
@@ -1224,6 +1268,20 @@ function pageOffers(
   }
 
   const tiles = [...offers];
+  // The prices for several pieces stand in a row right of their offer's text and price.
+  for (const price of tierPrices) {
+    const tier = tierOf(price, page.items);
+    const owner = tiles
+      .filter(
+        (o) =>
+          o.box.x < price.x &&
+          o.box.y < price.y + price.size * 2 &&
+          o.box.y + o.box.height > price.y - price.size,
+      )
+      .sort((a, b) => b.box.x + b.box.width - (a.box.x + a.box.width))[0];
+    if (!tier || !owner || Number(tier.price) >= Number(owner.price)) continue;
+    owner.tiers = [...(owner.tiers ?? []), tier].sort((a, b) => a.from - b.from);
+  }
   for (const row of rows) {
     // The article cell holds name, pack size and base price in one: "Briketts 10 kg (0.45 / kg)".
     const basePrice = BASE_PRICE.exec(row.text)?.[0];
@@ -1259,8 +1317,18 @@ function pageOffers(
     if (check !== undefined) offer.priceCheck = check ? "confirmed" : "contradicted";
     offers.push(stamp(offer));
   }
+  const trip = (price: Price): boolean =>
+    travel !== undefined &&
+    page.items.some(
+      (item) =>
+        travel.test(item.text) && Math.hypot(item.x - price.x, item.y - price.y) <= TRAVEL_REACH,
+    );
   prices.forEach((price, p) => {
     if (pricesDone.has(p)) return;
+    if (trip(price)) {
+      trips++;
+      return;
+    }
     const shown = (price.choices ?? [price.text]).join(" / ");
     unparsed.push({ page: page.page, kind: "price", text: shown });
   });
@@ -1291,7 +1359,7 @@ function pageOffers(
   return {
     offers: offers.filter((offer) => !online.has(offer)),
     unparsed,
-    onlineOnly: online.size,
+    onlineOnly: online.size + trips,
   };
 }
 

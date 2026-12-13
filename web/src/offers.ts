@@ -408,6 +408,8 @@ const DEPARTMENT_ORDER = [
   "Elektro, Büro, Medien",
   "Heim, Haus",
   "Bekleidung, Auto, Freizeit, Spiel",
+  // Not one of Kaufland's: what leaflets sell as cards.
+  "Geschenkkarten, Gutscheine",
 ];
 
 /** Label for offers that are only in promotion categories. */
@@ -450,9 +452,18 @@ export interface OfferFilter {
   card?: boolean;
 }
 
-/** The price is the total for several pieces, whether or not their number is known. */
-export function isMultiBuy(offer: Pick<Offer, "pack" | "packUnknown">): boolean {
-  return offer.pack !== undefined || offer.packUnknown === true;
+/**
+ * The price is the total for several pieces, whether or not their number is known; or, in a
+ * leaflet, the offer has lower prices from a number of pieces on.
+ */
+export function isMultiBuy(
+  offer: Pick<Offer, "pack" | "packUnknown"> & Partial<Pick<Offer, "leaflet" | "multiBuy">>,
+): boolean {
+  return (
+    offer.pack !== undefined ||
+    offer.packUnknown === true ||
+    (offer.leaflet !== undefined && (offer.multiBuy?.length ?? 0) > 0)
+  );
 }
 
 export function offerName(offer: { title: string; subtitle: string }): string {

@@ -4,7 +4,7 @@ import { DEPARTMENTS, guessLeafletDepartment } from "../classify";
 import type { IsoDate } from "../data";
 import type { LeafletSource, Offer } from "../offers";
 import { UNDATED_DAYS, type ImportedLeaflet } from "./leaflet";
-import type { LeafletOffer } from "./parse";
+import type { LeafletOffer, Tier } from "./parse";
 
 /**
  * Netto's "(4.98 / kg)" and "(3.98 – 5.98 / kg)" in the form the site shows base prices from:
@@ -21,6 +21,19 @@ export function basePriceText(basePrice: string): string {
   );
 }
 
+/**
+ * The prices for several pieces in one line, as the offer's note:
+ * "ab 2 Kisten je 11.99 € (mit App 10.99 €); ab 3 Kisten je 10.99 €".
+ */
+export function tiersText(tiers: readonly Tier[]): string {
+  return tiers
+    .map(
+      ({ from, unit, price, appPrice }) =>
+        `ab ${String(from)} ${unit} je ${price} €${appPrice ? ` (mit App ${appPrice} €)` : ""}`,
+    )
+    .join("; ");
+}
+
 /** Netto heads its pages with the kind of goods: a category for what the texts do not place. */
 const SECTIONS: [RegExp, string][] = [
   [/obst|gemüse|pflanzen|blumen/i, DEPARTMENTS.produce],
@@ -28,6 +41,7 @@ const SECTIONS: [RegExp, string][] = [
   [/getränke/i, DEPARTMENTS.drinks],
   [/drogerie/i, DEPARTMENTS.drugstore],
   [/süßwaren|knabber/i, DEPARTMENTS.sweets],
+  [/^karten$|geschenkkarten|gutscheine/i, DEPARTMENTS.vouchers],
 ];
 
 /** What Netto bakes in the store is bread, whatever it is filled with: "Käse-Laugen Breze". */
@@ -80,6 +94,7 @@ export function leafletOffers(leaflet: ImportedLeaflet): Offer[] {
       sections: [],
       leaflet: source,
     };
+    if (read.tiers?.length) offer.multiBuy = [tiersText(read.tiers)];
     if (read.description) offer.description = read.description;
     if (read.oldPrice) offer.oldPrice = read.oldPrice;
     if (read.unit) offer.unit = read.unit;

@@ -282,7 +282,9 @@ describe("groupOf", () => {
     expect(groupsOf(D.drinks).at(0)).toBe("Wasser");
     expect(groupsOf(D.sweets).at(-1)).toBe(OTHER_GROUP);
     for (const department of Object.values(D)) {
-      expect(groupsOf(department).length).toBeGreaterThan(2);
+      // Too few offers to split: gift cards have no groups.
+      if (department === D.vouchers) expect(groupsOf(department)).toEqual([]);
+      else expect(groupsOf(department).length).toBeGreaterThan(2);
     }
     expect(groupsOf("Aktionen und Sonstiges")).toEqual([]);
     expect(groupOf(offer("ARLA|Skyr"), "Aktionen und Sonstiges")).toBeUndefined();

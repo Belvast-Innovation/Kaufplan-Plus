@@ -1297,7 +1297,54 @@ describe("what Netto's leaflet of the week after showed", () => {
     expect(result.offers.map((o) => [o.name, o.price, o.priceCheck])).toEqual([
       ["Wachmacher", "0.89", "confirmed"],
     ]);
+    expect(result.offers[0]?.tiers).toEqual([
+      { from: 2, unit: "Dosen", price: "0.69" },
+      { from: 4, unit: "Dosen", price: "0.59" },
+    ]);
     expect(result.unparsed).toEqual([]);
+  });
+
+  it("keeps the prices for several crates at the offer, each with its app price", () => {
+    const crate = (x: number, text: string): Fragment[] => price(x, 320, text);
+    const sticker = (x: number, lines: string[]): Fragment[] =>
+      lines.map((line, i) => frag(x + 6, 372 - i * 13, 12, NAME, line));
+    const app = (x: number, text: string): Fragment[] => [
+      frag(x + 4, 368, 12, NAME, "+APP"),
+      ...price(x, 322, text, 30),
+    ];
+    const items = [
+      ...header,
+      frag(26, 420, 9, NAME, "Malzbräu"),
+      frag(26, 410, 7.5, TEXT, "20 x 0,5 Liter"),
+      frag(26, 401, 7, TEXT, "(1.30 / l)"),
+      ...sticker(120, ["pro Kiste"]),
+      ...crate(120, "12.99"),
+      ...app(215, "11.99"),
+      ...sticker(330, ["ab 2", "Kisten je"]),
+      ...crate(330, "11.99"),
+      ...app(425, "10.99"),
+    ];
+    const [offer, ...rest] = parseLeaflet([page(items)], "netto").offers;
+    expect(rest).toEqual([]);
+    expect(offer).toMatchObject({ name: "Malzbräu", price: "12.99", appPrice: "11.99" });
+    expect(offer?.tiers).toEqual([{ from: 2, unit: "Kisten", price: "11.99", appPrice: "10.99" }]);
+  });
+
+  it("leaves out the price of a trip on a page of the stores, and counts it", () => {
+    const items = [
+      ...header,
+      ...nettoTile(40, 600, ["Landbrot"], ["1000 g"], "1.29"),
+      frag(26, 140, 10, NAME, "3 Nächte Hotelgutschein"),
+      frag(26, 129, 7, TEXT, "• 3 Nächte für 2 Personen"),
+      frag(297, 91, 6.8, NAME, "Gesamtpreis für"),
+      frag(299, 56, 27.8, NAME, "179."),
+      frag(334, 57, 26.4, NAME, "–"),
+      frag(482, 94, 7.7, TEXT, "Reisecode:"),
+    ];
+    const result = parseLeaflet([page(items)], "netto");
+    expect(result.offers.map((o) => o.name)).toEqual(["Landbrot"]);
+    expect(result.unparsed).toEqual([]);
+    expect(result.onlineOnly).toBe(1);
   });
 
   it("reads a price per kilogram as that, whatever weights the text names", () => {
