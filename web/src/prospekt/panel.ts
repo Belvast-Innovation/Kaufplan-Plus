@@ -317,6 +317,15 @@ export function mountLeafletPanel(root: HTMLElement, options: PanelOptions): Lea
         ),
       );
     }
+    if (leaflet.regularPages.length) {
+      notes.push(
+        h(
+          "li",
+          null,
+          `${count(leaflet.regularPages.length, "Seite", "Seiten")} ohne Wochenangebote (ständiges Sortiment, Kassenbereich) ${leaflet.regularPages.length === 1 ? "wurde" : "wurden"} ausgelassen (${pageList(leaflet.regularPages)}).`,
+        ),
+      );
+    }
     if (leaflet.onlineOnly) {
       notes.push(
         h(

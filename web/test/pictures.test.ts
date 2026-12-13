@@ -376,6 +376,7 @@ describe("stored pictures", () => {
         offers: [{ ...offer("Quux Kekse", 0, 0), picture }],
         unparsed: [],
         skippedPages: [],
+        regularPages: [],
         onlineOnly: 0,
       },
       "a.pdf",

@@ -36,7 +36,15 @@ const read = (
 const convert = (offers: LeafletOffer[], retailer: Retailer = "netto") =>
   leafletOffers(
     toLeaflet(
-      { retailer, pages: 20, offers, unparsed: [], skippedPages: [], onlineOnly: 0 },
+      {
+        retailer,
+        pages: 20,
+        offers,
+        unparsed: [],
+        skippedPages: [],
+        regularPages: [],
+        onlineOnly: 0,
+      },
       "a.pdf",
       "2026-12-08",
     ),

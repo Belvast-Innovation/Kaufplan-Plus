@@ -72,7 +72,10 @@ export interface LeafletOffer {
   validFrom?: IsoDate;
   /** Absent where the leaflet only says from when ("ab Samstag"). */
   validTo?: IsoDate;
-  /** On a page of the regular assortment ("Dauerhaft im Sortiment"): not a weekly offer. */
+  /**
+   * On a page of the regular assortment ("Dauerhaft im Sortiment"): not a weekly offer. Such
+   * pages are left out now; leaflets imported before may still hold offers with this mark.
+   */
   permanent?: true;
   /** Text and price together, in page coordinates. */
   box: Box;
@@ -94,6 +97,11 @@ export interface LeafletResult {
   unparsed: Unparsed[];
   /** Pages left out because they advertise the retailer's online shop or travel agency. */
   skippedPages: number[];
+  /**
+   * Pages left out because they show no offers of the week: the regular assortment and the
+   * shelves the leaflet shows without a date.
+   */
+  regularPages: number[];
   /** Offers on other pages left out because they are sold online only. */
   onlineOnly: number;
 }
@@ -137,6 +145,14 @@ interface Profile {
 const QUANTITY =
   "(?:\\d+ x )*(?:ca\\. )?\\d[\\d.,]*(?: ?– ?\\d[\\d.,]*)? ?(?:g|kg|ml|cl|l|Liter|Stück|St\\.|m|Blatt|Rollen|Tabs|WL)\\b";
 
+/**
+ * Headers of Netto's pages that show no offers of the week: the regular assortment ("Dauerhaft
+ * im Sortiment", "Dauerhaft im Dezember"), and the shelves that change weekly or stand at the
+ * checkout, which the leaflet shows without a date. A header is a line of its own; "dauerhaft
+ * gesenkt" in a slogan is not one.
+ */
+const REGULAR_PAGE = /^(?:Dauerhaft\b|Jede Woche neu entdecken|im Kassenbereich entdecken)/m;
+
 const PROFILES: Record<Retailer, Profile> = {
   rewe: {
     fonts: /REWE(?:Preisschrift|Mato)/,
@@ -172,7 +188,7 @@ const PROFILES: Record<Retailer, Profile> = {
       sticker: /^online-(?:kracher)?$/i,
     },
     validity: (text) => {
-      if (text.includes("Dauerhaft im Sortiment")) return "permanent";
+      if (REGULAR_PAGE.test(text)) return "permanent";
       const iso = (day: string, month: string, year: string): IsoDate =>
         `${year.length === 2 ? `20${year}` : year}-${month.padStart(2, "0")}-${day.padStart(2, "0")}`;
       // "Montag 07.12. – Samstag 12.12.26"
@@ -224,6 +240,7 @@ export function detectRetailer(pages: readonly LeafletPage[]): Retailer | undefi
 
 // --- prices ---
 
+const MAX_TEXT_SIZE = 10;
 const MIN_PRICE_SIZE = 18;
 // A price set in one piece is rare; former prices on posters are set in one piece and large.
 const MIN_WHOLE_PRICE_SIZE = 20;
@@ -252,6 +269,31 @@ interface Price {
   choices?: string[];
 }
 
+const SAVING = /^sparen$/i;
+
+/**
+ * Whether a number set like a price says how much is saved: "2.50" over "SPAREN" on a sticker,
+ * or "12.– sparen" in a headline.
+ */
+function isSaving(
+  items: readonly Fragment[],
+  at: { x: number; y: number; right: number; size: number },
+): boolean {
+  return items.some(
+    (item) =>
+      SAVING.test(item.text) &&
+      // right after the number on its line …
+      ((item.x >= at.right - 2 &&
+        item.x - at.right <= at.size * 1.5 &&
+        Math.abs(item.y - at.y) <= at.size * 0.5) ||
+        // … or right under it
+        (item.y < at.y &&
+          at.y - item.y <= at.size * 1.2 &&
+          item.x < at.right &&
+          item.x + item.width > at.x)),
+  );
+}
+
 function findPrices(
   items: readonly Fragment[],
   used: Set<Fragment>,
@@ -265,7 +307,8 @@ function findPrices(
     if (used.has(euros)) continue;
     if (/^\d{1,3}\.\d\d$/.test(euros.text) && euros.size >= MIN_WHOLE_PRICE_SIZE) {
       used.add(euros);
-      prices.push({ ...euros, right: euros.x + euros.width });
+      const whole = { ...euros, right: euros.x + euros.width };
+      if (!isSaving(items, whole)) prices.push(whole);
       continue;
     }
     if (!EUROS.test(euros.text)) continue;
@@ -281,13 +324,14 @@ function findPrices(
     );
     if (dash) {
       used.add(euros).add(dash);
-      prices.push({
+      const whole = {
         text: `${euros.text.replace(/\./g, "")}.00`,
         x: euros.x,
         y: euros.y,
         right: Math.max(euros.x + euros.width, dash.x + dash.width),
         size: euros.size,
-      });
+      };
+      if (!isSaving(items, whole)) prices.push(whole);
       continue;
     }
     if (!/^\d{1,3}\.$/.test(euros.text)) continue;
@@ -381,6 +425,41 @@ function hasSticker(price: Price, items: readonly Fragment[], text: RegExp): boo
   );
 }
 
+const TIER_FROM = /^ab \d{1,2}$/; // "ab 2" over "Dosen je"
+const TIER_EACH = /^\p{L}+ je$/u;
+const SINGLE_PRICE = /^Einzelpreis:? ?(\d{1,3}\.\d\d)\b/;
+
+/**
+ * Whether the price applies from a number of pieces on ("ab 2 Dosen je 0.69"): the offer's
+ * price is the one for a single piece.
+ */
+function isTier(price: Price, items: readonly Fragment[]): boolean {
+  return hasSticker(price, items, TIER_FROM) && hasSticker(price, items, TIER_EACH);
+}
+
+const PER_AMOUNT = /\bpro (100 ?g|kg)\b/;
+
+/**
+ * The amount a price is for where a sticker over it says so: "pro kg", "pro 100 g". The pack
+ * sizes in the text are then examples ("z. B. 4 kg"), not what the price buys.
+ */
+function perAmount(price: Price, items: readonly Fragment[]): string | undefined {
+  const sticker = items
+    .filter(
+      (item) =>
+        item.size > MAX_TEXT_SIZE &&
+        item.size < price.size * 0.5 &&
+        Math.abs(item.x - price.x) < price.size * 1.5 &&
+        item.y > price.y &&
+        item.y - price.y < price.size * 2,
+    )
+    .sort((a, b) => Math.round(b.y) - Math.round(a.y) || a.x - b.x)
+    .map((item) => item.text)
+    .join(" ");
+  const amount = PER_AMOUNT.exec(sticker)?.[1];
+  return amount === undefined ? undefined : amount === "kg" ? "kg" : "100 g";
+}
+
 /**
  * Takes the second prices of offers out of `prices` and notes each at the regular price of its
  * offer: the price under an "+APP" sticker at the regular price left of it, the price "mit
@@ -468,7 +547,6 @@ function takeFormerPrices(prices: Price[]): Price[] {
 // --- text ---
 
 const MIN_TEXT_SIZE = 5.5;
-const MAX_TEXT_SIZE = 10;
 const MAX_LINE_WIDTH = 250; // longer lines are footnotes and legal text
 
 interface Line {
@@ -614,6 +692,8 @@ const HERO_REACH = 20;
 const ABOVE_PENALTY = 2.5;
 const BELOW = 0.6;
 const UNDERHANG = 45;
+const CORNER_DROP = 60; // how far under its text a price in the picture's corner may stand
+const CORNER_REACH = 70; // … and how far left of it
 const SIDEWAYS = 0.35; // tiles are wide: a gap to the right counts less than one downwards
 
 /**
@@ -874,7 +954,10 @@ function pageOffers(
   const rows = tableRows(page.items, used, profile.labels);
   const second = takeSecondPrices(findPrices(page.items, used, profile.priceFont), page.items);
   const orphans = second.orphans;
-  const prices = takeFormerPrices(second.regular);
+  // The prices for several pieces go, with the app prices that belong to them.
+  const single = second.regular.filter((price) => !isTier(price, page.items));
+  const tiered = single.length < second.regular.length;
+  const prices = takeFormerPrices(single);
   // A tile may print only the second price large and the regular one in the text ("Preis ohne
   // App: 3.49"): the second price then stands in for the price, with the regular one as text.
   const stillOrphans: Price[] = [];
@@ -1009,6 +1092,42 @@ function pageOffers(
     const [only, ...more] = row;
     if (only !== undefined && more.length === 0) pairs.push({ p, b: only });
   }
+  // A narrow text column right of the picture, the price under the picture: the price stands
+  // left of its text and below it. Only what is still left over is paired this way, and only
+  // where one price and one text can be meant; the text must have a base price, which a
+  // note beside a price has not.
+  const corner = (price: Price, block: Block): boolean =>
+    block.lines.some((line) => BASE_PRICE.test(line.text)) &&
+    price.y + price.size < block.bottom &&
+    block.bottom - (price.y + price.size) <= CORNER_DROP &&
+    price.right <= block.x + OVERHANG &&
+    block.x - price.right <= CORNER_REACH;
+  for (const p of pricesLeft()) {
+    const price = prices[p];
+    if (!price) continue;
+    const [only, ...more] = blocksLeft().filter((b) => {
+      const block = blocks[b];
+      return block !== undefined && corner(price, block);
+    });
+    const block = only === undefined ? undefined : blocks[only];
+    if (only === undefined || !block || more.length > 0) continue;
+    const rivals = pricesLeft().filter((q) => {
+      const other = prices[q];
+      return other !== undefined && corner(other, block);
+    });
+    if (rivals.length === 1) pairs.push({ p, b: only });
+  }
+  // Where the tile prints only prices for several pieces, the price of one is in the text.
+  if (tiered) {
+    for (const b of blocksLeft()) {
+      const block = blocks[b];
+      const line = block?.lines.find((l) => SINGLE_PRICE.test(l.text));
+      const amount = SINGLE_PRICE.exec(line?.text ?? "")?.[1];
+      if (!block || !line || !amount) continue;
+      prices.push({ text: amount, x: line.x, y: line.y, right: line.right, size: line.size });
+      pairs.push({ p: prices.length - 1, b });
+    }
+  }
   const offers: LeafletOffer[] = [];
   const unparsed: Unparsed[] = [];
   const pricesDone = new Set<number>();
@@ -1032,7 +1151,13 @@ function pageOffers(
       unparsed.push({ page: page.page, kind: "price", text: `${shown}: ${text}` });
       continue;
     }
-    const check = checkPrice(amount, details.join(" "));
+    // A price per kilogram or per 100 g is checked against that amount, not against the
+    // pack sizes the text names as examples.
+    const per = perAmount(price, page.items);
+    const checked = per
+      ? [per === "kg" ? "1 kg" : per, ...details.filter((line) => BASE_PRICE.test(line))]
+      : details;
+    const check = checkPrice(amount, checked.join(" "));
     // An offer of several products names a pack size and a base price for each: the first
     // of them is kept as the offer's, the others stay in the description.
     let basePrice: string | undefined;
@@ -1046,7 +1171,7 @@ function pageOffers(
           basePrice = base;
           text = text.replace(base, " ");
         }
-        const size = profile.unit.exec(text)?.[0];
+        const size = per ? undefined : profile.unit.exec(text)?.[0];
         if (size && unit === undefined) {
           unit = tidy(size);
           text = text.replace(size, " ");
@@ -1070,7 +1195,8 @@ function pageOffers(
     };
     const description = tidy(joinLines(rest));
     if (description) offer.description = description;
-    if (unit) offer.unit = unit;
+    if (per) offer.unit = `pro ${per}`;
+    else if (unit) offer.unit = unit;
     if (basePrice) offer.basePrice = basePrice;
     if (price.old && Number(price.old) > value) offer.oldPrice = price.old;
     if (price.app && Number(price.app) < value) offer.appPrice = price.app;
@@ -1171,6 +1297,7 @@ export function parseLeaflet(pages: readonly LeafletPage[], retailer: Retailer):
   const unparsed: Unparsed[] = [];
   const seen = new Set<string>();
   const skippedPages: number[] = [];
+  const regularPages: number[] = [];
   let onlineOnly = 0;
   const online = profile.online;
   for (const page of pages) {
@@ -1187,6 +1314,11 @@ export function parseLeaflet(pages: readonly LeafletPage[], retailer: Retailer):
     }
     // A page without a header says nothing: the validity of the page before is not its own.
     const validity = profile.validityPerPage ? profile.validity(headerOf(page)) : whole;
+    // What the store always has, at its usual price.
+    if (validity === "permanent") {
+      regularPages.push(page.page);
+      continue;
+    }
     const found = pageOffers(page, retailer, validity);
     for (const offer of found.offers) {
       const key = [offer.name, offer.unit ?? "", offer.price].join("|").toLowerCase();
@@ -1197,5 +1329,13 @@ export function parseLeaflet(pages: readonly LeafletPage[], retailer: Retailer):
     unparsed.push(...found.unparsed);
     onlineOnly += found.onlineOnly;
   }
-  return { retailer, pages: pages.length, offers, unparsed, skippedPages, onlineOnly };
+  return {
+    retailer,
+    pages: pages.length,
+    offers,
+    unparsed,
+    skippedPages,
+    regularPages,
+    onlineOnly,
+  };
 }

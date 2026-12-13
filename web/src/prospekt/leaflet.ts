@@ -29,6 +29,8 @@ export interface ImportedLeaflet {
   offers: LeafletOffer[];
   unparsed: Unparsed[];
   skippedPages: number[];
+  /** Absent in leaflets imported before these pages were left out. */
+  regularPages: number[];
   onlineOnly: number;
 }
 
@@ -58,6 +60,7 @@ export function toLeaflet(
     offers: result.offers,
     unparsed: result.unparsed,
     skippedPages: result.skippedPages,
+    regularPages: result.regularPages,
     onlineOnly: result.onlineOnly,
   };
   const market = marketOf(result.retailer, fileName);
@@ -147,6 +150,9 @@ export function parseStored(value: unknown): ImportedLeaflet | undefined {
     unparsed,
     skippedPages: Array.isArray(value.skippedPages)
       ? value.skippedPages.filter((n): n is number => Number.isInteger(n))
+      : [],
+    regularPages: Array.isArray(value.regularPages)
+      ? value.regularPages.filter((n): n is number => Number.isInteger(n))
       : [],
     onlineOnly: typeof value.onlineOnly === "number" ? value.onlineOnly : 0,
   };
