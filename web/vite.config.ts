@@ -3,8 +3,8 @@ import { join, resolve } from "node:path";
 import type { Plugin } from "vite";
 import { defineConfig } from "vitest/config";
 
-// GitHub Pages project site: https://hannesgao.github.io/Kaufland-Extra-Finder/
-const BASE = "/Kaufland-Extra-Finder/";
+// Served from the root of its own host: https://kpp.belvast.de/
+const BASE = "/";
 const FIXTURE = resolve(import.meta.dirname, "fixtures/extra.json");
 const CARDS_FIXTURE = resolve(import.meta.dirname, "fixtures/cards.json");
 const DEALS_FIXTURE = resolve(import.meta.dirname, "fixtures/deals.json");

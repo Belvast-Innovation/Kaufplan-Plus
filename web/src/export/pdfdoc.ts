@@ -224,7 +224,7 @@ export function pdfFile(pages: readonly Page[], title: string, images: readonly 
   const pagesIndex = add("");
   add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>");
   add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>");
-  const info = add(`<< /Title ${utf16Hex(title)} /Creator (Kaufland Extra Finder) >>`);
+  const info = add(`<< /Title ${utf16Hex(title)} /Creator (Kaufplan Plus) >>`);
   // Only pictures that a page draws are written.
   const used = new Set(pages.flatMap((page) => [...page.images]));
   const imageObjects = new Map<number, number>();

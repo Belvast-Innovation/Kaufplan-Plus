@@ -31,7 +31,7 @@ export interface ExportTable {
   filename: string;
 }
 
-export const SITE_URL = "https://hannesgao.github.io/Kaufland-Extra-Finder/";
+export const SITE_URL = "https://kpp.belvast.de/";
 
 /** "08.10.–14.10." per leaflet; two leaflets (this and next week) side by side. */
 function validity(view: StoreView): string {
