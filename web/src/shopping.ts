@@ -174,6 +174,10 @@ export function parseList(json: string | null): ShoppingList {
   } catch {
     return emptyList();
   }
+  return listFrom(raw);
+}
+
+function listFrom(raw: unknown): ShoppingList {
   if (!isRecord(raw)) return emptyList();
   const items = Array.isArray(raw.items) ? raw.items : [];
   return {
@@ -188,6 +192,15 @@ export function parseList(json: string | null): ShoppingList {
     split: raw.split !== false,
     perRetailer: raw.perRetailer !== false,
   };
+}
+
+/** Pictures from an imported leaflet stay with the leaflet: they would fill the storage. */
+function withoutPictures(key: string, value: unknown): unknown {
+  return (key === "thumbnail" || key === "thumbnail2x") &&
+    typeof value === "string" &&
+    value.startsWith("data:")
+    ? undefined
+    : value;
 }
 
 type Reader = Pick<Storage, "getItem">;
@@ -205,19 +218,119 @@ export function loadList(storage: Reader | null): ShoppingList {
 /** False when the list could not be stored; it then lasts until the page is closed. */
 export function saveList(storage: Writer | null, list: ShoppingList): boolean {
   try {
-    // Pictures from an imported leaflet stay with the leaflet: they would fill the storage.
-    const json = JSON.stringify(list, (key, value: unknown) =>
-      (key === "thumbnail" || key === "thumbnail2x") &&
-      typeof value === "string" &&
-      value.startsWith("data:")
-        ? undefined
-        : value,
-    );
-    storage?.setItem(STORAGE_KEY, json);
+    storage?.setItem(STORAGE_KEY, JSON.stringify(list, withoutPictures));
     return storage !== null;
   } catch {
     return false;
   }
+}
+
+// ---------- Export and import ----------
+
+export const EXPORT_FORMAT = "kef.einkaufszettel";
+export const EXPORT_VERSION = 1;
+/** Larger files are not read: a full list stays far below this. */
+export const MAX_IMPORT_BYTES = 2_000_000;
+
+/**
+ * The list as the text of a file that `readExport` reads back, here or on a related site.
+ * Pictures of leaflet offers are not in it; they return with the leaflet.
+ */
+export function exportList(list: ShoppingList, exportedAt: string): string {
+  return JSON.stringify(
+    { format: EXPORT_FORMAT, version: EXPORT_VERSION, exportedAt, list },
+    withoutPictures,
+    2,
+  );
+}
+
+export interface ImportedList {
+  list: ShoppingList;
+  /** Entries of the file that are left out: offers of retailers that this site lacks. */
+  foreign: number;
+  /** Entries of the file that could not be read, or that exceed the list's size. */
+  unreadable: number;
+}
+
+export type ImportResult =
+  | ({ ok: true } & ImportedList)
+  /** `newer`: written by a later version of the format. */
+  | { ok: false; reason: "invalid" | "newer" };
+
+/** Reads an exported file. Its content is checked like stored data; nothing is thrown. */
+export function readExport(json: string): ImportResult {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(json);
+  } catch {
+    return { ok: false, reason: "invalid" };
+  }
+  if (!isRecord(raw) || raw.format !== EXPORT_FORMAT || !isRecord(raw.list))
+    return { ok: false, reason: "invalid" };
+  if (typeof raw.version !== "number" || raw.version < 1) return { ok: false, reason: "invalid" };
+  if (raw.version > EXPORT_VERSION) return { ok: false, reason: "newer" };
+  const entries: unknown[] = Array.isArray(raw.list.items) ? raw.list.items : [];
+  // A leaflet of a retailer that is unknown here: without it the entry would pass for Kaufland's.
+  const own = entries.filter(
+    (entry) =>
+      !(
+        isRecord(entry) &&
+        isRecord(entry.offer) &&
+        entry.offer.leaflet !== undefined &&
+        storedLeaflet(entry.offer.leaflet) === undefined
+      ),
+  );
+  const list = listFrom({ ...raw.list, items: own });
+  return {
+    ok: true,
+    list,
+    foreign: entries.length - own.length,
+    unreadable: own.length - list.items.length,
+  };
+}
+
+/** Both lists name a store, and not the same one: their offers do not belong on one list. */
+export function storesDiffer(a: ShoppingList, b: ShoppingList): boolean {
+  return a.store !== null && b.store !== null && a.store.id !== b.store.id;
+}
+
+/** The imported list in place of `list`; a file without a store keeps the chosen one. */
+export function replaceList(list: ShoppingList, imported: ShoppingList): ShoppingList {
+  return { ...imported, store: imported.store ?? list.store };
+}
+
+export interface Merged {
+  list: ShoppingList;
+  added: number;
+  /** Already on the list: the same offer, or a free-text entry with the same words. */
+  duplicates: number;
+  /** Left out because the list is full. */
+  overflow: number;
+}
+
+/** Adds the imported entries that the list lacks, at its end; store and settings stay. */
+export function mergeItems(
+  list: ShoppingList,
+  imported: readonly ListItem[],
+  newId: () => string,
+): Merged {
+  const keys = new Set(list.items.flatMap((item) => (item.offer ? [item.offer.key] : [])));
+  const texts = new Set(list.items.flatMap((item) => (item.offer ? [] : [item.text])));
+  const items = [...list.items];
+  let duplicates = 0;
+  let overflow = 0;
+  for (const item of imported) {
+    const known = item.offer ? keys.has(item.offer.key) : texts.has(item.text);
+    if (known) duplicates += 1;
+    else if (items.length >= MAX_ITEMS) overflow += 1;
+    else {
+      items.push({ ...item, id: newId() });
+      if (item.offer) keys.add(item.offer.key);
+      else texts.add(item.text);
+    }
+  }
+  const added = items.length - list.items.length;
+  return { list: added ? { ...list, items } : list, added, duplicates, overflow };
 }
 
 // ---------- Editing (all return a new list) ----------
