@@ -62,9 +62,13 @@ export function messagePack(multiBuy: readonly string[]): Pack | undefined {
   return parsePack({ count, each, source: "kaufland" });
 }
 
-/** The credit of a bonus programme as a leaflet's parser writes it: "0,10 €" or "10 %". */
+/**
+ * What a bonus programme gives for an offer, as a leaflet's parser writes it: "0,10 €" or
+ * "10 %" of credit, or "20 Punkte" ("1.000 Punkte") of PAYBACK.
+ */
 export const isBonus = (value: unknown): value is string =>
-  typeof value === "string" && /^\d{1,3}(?:,\d\d)? [€%]$/.test(value);
+  typeof value === "string" &&
+  /^(?:\d{1,3}(?:,\d\d)? [€%]|(?:\d{1,4}|\d{1,3}\.\d{3}) Punkte)$/.test(value);
 
 /** Where an offer read from an imported leaflet comes from, and what only leaflets print. */
 export interface LeafletSource {
@@ -74,7 +78,7 @@ export interface LeafletSource {
   appPrice?: string;
   /** The lower price for holders of the PAYBACK card. */
   paybackPrice?: string;
-  /** Credit of the retailer's bonus programme for buying the offer: "0,10 €" or "10 %". */
+  /** What the retailer's bonus programme gives for the offer: "0,10 €", "10 %", "20 Punkte". */
   bonus?: string;
   /** Of the regular assortment: not a weekly offer. */
   permanent?: true;
@@ -456,7 +460,7 @@ export interface OfferFilter {
   multiBuy?: boolean;
   /** Only offers with a price for holders of the Kaufland Card. */
   card?: boolean;
-  /** Only a leaflet's offers that add to the credit of the retailer's bonus programme. */
+  /** Only a leaflet's offers that the retailer's bonus programme gives credit or points for. */
   bonus?: boolean;
 }
 

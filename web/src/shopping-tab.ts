@@ -403,11 +403,25 @@ export function mountShopping(root: HTMLElement, ctx: ShoppingContext): Shopping
     filter.multiBuy = on;
     refilter();
   });
-  const bonusSwitch = switchField("Bonus", "Nur Angebote mit Bonus-Guthaben", (on) => {
+  // What the leaflet's retailer calls it: REWE gives credit, Netto points of PAYBACK.
+  const BONUS_WORDS: Record<Retailer, [legend: string, label: string]> = {
+    rewe: ["Bonus", "Nur Angebote mit Bonus-Guthaben"],
+    netto: ["PAYBACK", "Nur Angebote mit Extra°Punkten"],
+  };
+  const bonusSwitch = switchField(...BONUS_WORDS.rewe, (on) => {
     filter.bonus = on;
     refilter();
   });
   bonusSwitch.hidden = true;
+  const nameBonusSwitch = (retailer: Retailer): void => {
+    const [legend, label] = BONUS_WORDS[retailer];
+    const parts = [
+      bonusSwitch.querySelector(".outlined__label"),
+      bonusSwitch.querySelector(".switch__label"),
+    ];
+    if (parts[0]) parts[0].textContent = legend;
+    if (parts[1]) parts[1].textContent = label;
+  };
   const offersStatus = banner("sell");
   const offersAge = banner("schedule");
   const offerGrid = h("ol", { class: "zoffers", "aria-label": "Angebote der Filiale" });
@@ -751,6 +765,7 @@ export function mountShopping(root: HTMLElement, ctx: ShoppingContext): Shopping
     cardSwitch.hidden = leaflet !== null;
     multiSwitch.hidden = leaflet !== null;
     bonusSwitch.hidden = !withBonus;
+    if (leaflet) nameBonusSwitch(leaflet);
     const applied = (): OfferFilter =>
       leaflet
         ? { ...filter, card: false, multiBuy: false, bonus: withBonus && filter.bonus === true }

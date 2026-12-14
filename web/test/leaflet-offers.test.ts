@@ -12,7 +12,7 @@ import {
   sourceOf,
   type ListItem,
 } from "../src/shopping";
-import { bonusText, multiBuyText, secondPrice, whenText } from "../src/ui/shopping";
+import { bonusBadge, bonusText, multiBuyText, secondPrice, whenText } from "../src/ui/shopping";
 
 const box = { x: 0, y: 0, width: 10, height: 10 };
 /** A value of `undefined` leaves the field out, as the parser does. */
@@ -149,6 +149,10 @@ describe("leafletOffers", () => {
     expect(bonus?.leaflet?.bonus).toBe("0,10 €");
     expect(bonus && bonusText(bonus)).toBe("REWE Bonus: 0,10\u00a0€ Guthaben");
     expect(plain && bonusText(plain)).toBeNull();
+    const [points] = convert([read("netto", "Landbrot", { bonus: "1.000 Punkte" })]);
+    expect(points && bonusText(points)).toBe("PAYBACK: 1.000\u00a0Extra°Punkte");
+    expect(bonusBadge("20 Punkte")).toBe("+20\u00a0°Punkte");
+    expect(bonusBadge("0,10 €")).toBe("Bonus 0,10\u00a0€");
     const all = {
       query: "",
       department: null,

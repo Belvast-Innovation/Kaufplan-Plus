@@ -118,12 +118,24 @@ export function multiBuyText(
   return message;
 }
 
-/** "REWE Bonus: 0,10 € Guthaben": what buying a leaflet's offer adds to the bonus credit. */
+const POINTS = /^(\S+) Punkte$/;
+
+/**
+ * What the retailer's bonus programme gives for a leaflet's offer:
+ * "REWE Bonus: 0,10 € Guthaben" or "PAYBACK: 20 Extra°Punkte".
+ */
 export function bonusText(offer: Pick<Offer, "leaflet">): string | null {
   const { leaflet } = offer;
-  return leaflet?.bonus
-    ? `${RETAILER_NAMES[leaflet.retailer]} Bonus: ${leaflet.bonus.replace(" ", "\u00a0")} Guthaben`
-    : null;
+  if (!leaflet?.bonus) return null;
+  const points = POINTS.exec(leaflet.bonus)?.[1];
+  if (points) return `PAYBACK: ${points}\u00a0Extra°Punkte`;
+  return `${RETAILER_NAMES[leaflet.retailer]} Bonus: ${leaflet.bonus.replace(" ", "\u00a0")} Guthaben`;
+}
+
+/** The same for the corner of a tile: "Bonus 0,10 €" or "+20 °Punkte". */
+export function bonusBadge(bonus: string): string {
+  const points = POINTS.exec(bonus)?.[1];
+  return points ? `+${points}\u00a0°Punkte` : `Bonus ${bonus.replace(" ", "\u00a0")}`;
 }
 
 /** "12 für": goes before the total price of a multi-buy offer. */
@@ -382,8 +394,7 @@ export function renderOfferTile(
           h("span", { class: "zoffer__discount" }, `−${String(discount)}\u00a0%`),
         late !== null && h("span", { class: "zoffer__late" }, `ab ${late}.`),
         multi && h("span", { class: "zoffer__multi" }, "Mehrkauf"),
-        leaflet?.bonus &&
-          h("span", { class: "zoffer__bonus" }, `Bonus ${leaflet.bonus.replace(" ", "\u00a0")}`),
+        leaflet?.bonus && h("span", { class: "zoffer__bonus" }, bonusBadge(leaflet.bonus)),
         leaflet?.doubtful &&
           h(
             "span",
