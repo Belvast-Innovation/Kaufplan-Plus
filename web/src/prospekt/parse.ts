@@ -69,6 +69,11 @@ export interface LeafletOffer {
   paybackPrice?: string;
   /** Lower prices from a number of pieces on ("ab 2 Kisten je 11.99"), fewest first. */
   tiers?: Tier[];
+  /**
+   * What buying the offer adds to the credit of the retailer's bonus programme, as printed:
+   * "0,10 €" or "10 %". Not a lower price: the credit is paid with on a later purchase.
+   */
+  bonus?: string;
   /** The leaflet's own heading of the page, e.g. "Fleisch & Wurst". */
   section?: string;
   validFrom?: IsoDate;
@@ -149,6 +154,11 @@ interface Profile {
    * with `travel` words near it is a trip of the travel agency, on whatever page.
    */
   online?: { page: RegExp; section: RegExp; sticker: RegExp; travel: RegExp };
+  /**
+   * The word under the amount on the sticker of the bonus programme, and words of the round
+   * banner that carries the same sticker next to a large tile's price instead of over a tile.
+   */
+  bonus?: { label: RegExp; banner: RegExp };
   /** Validity printed in the leaflet: the whole leaflet (`first`) or page by page. */
   validity: (text: string) => Validity | undefined;
   validityPerPage: boolean;
@@ -174,6 +184,7 @@ const PROFILES: Record<Retailer, Profile> = {
     isName: (line) => /Black|Bold/.test(line.font),
     labels: /^(?:Aktion|Knaller|Neu|Vegan|Tiefpreis)$/i,
     unit: /\bje (?:[^,()]|(?<=\d),(?=\d))+/,
+    bonus: { label: /^Bonus$/, banner: /^(?:sammeln|REWE App)$/ },
     validity: (text) => {
       const m = /Gültig ab (\d\d)\.(\d\d)\.(\d{4})/.exec(text);
       if (!m) return undefined;
@@ -262,6 +273,11 @@ const HEADER_SIZE = 12;
 const HEADLINE_SIZE = 15; // the shop's address as a page's headline; stickers print it smaller
 const TRAVEL_REACH = 250; // how far from a trip's price its booking code may stand
 const ONLINE_REACH = 300; // an "online only" banner may stand this far above its offer's text
+const BONUS_LABEL_SIZE = 15; // the sticker's word is small; the programme's adverts print it large
+const BONUS_DROP = 300; // how far under its sticker the text of a tall tile may end up
+const BONUS_LEFT = 45; // the sticker sits in the tile's corner, a little right of the text's edge,
+const BONUS_RIGHT = 130; // … or left of a text that stands beside the picture
+const BONUS_BANNER_REACH = 260; // how far right of a banner its tile's text and price may start
 
 const EUROS = /^(?:\d{1,4}|\d{1,3}\.\d{3})\.$/; // "3.", "1299.", "1.499."
 
@@ -986,6 +1002,94 @@ function tableRows(items: readonly Fragment[], used: Set<Fragment>, labels: RegE
   return rows;
 }
 
+const BONUS_AMOUNT = /^\d{1,3}(?:,\d\d)?$/;
+
+interface BonusSticker {
+  /** "0,10 €" or "10 %" */
+  text: string;
+  x: number;
+  y: number;
+  /** In a round banner beside a large tile's price, not in the corner of a tile. */
+  banner: boolean;
+}
+
+/** The stickers of the bonus programme: an amount with "€" or "%" right over the word. */
+function bonusStickers(
+  items: readonly Fragment[],
+  words: { label: RegExp; banner: RegExp },
+): BonusSticker[] {
+  const stickers: BonusSticker[] = [];
+  for (const label of items) {
+    if (label.size >= BONUS_LABEL_SIZE || !words.label.test(label.text.trim())) continue;
+    const over = (item: Fragment): boolean =>
+      item.y > label.y + label.size * 0.5 && item.y < label.y + label.size * 1.6;
+    const amount = items.find(
+      (item) =>
+        over(item) &&
+        Math.abs(item.x - label.x) < label.size &&
+        BONUS_AMOUNT.test(item.text.trim()),
+    );
+    if (!amount) continue;
+    const sign = items.find(
+      (item) =>
+        over(item) &&
+        item.x > amount.x &&
+        item.x < amount.x + label.size * 4 &&
+        /^[€%]$/.test(item.text.trim()),
+    );
+    if (!sign) continue;
+    const banner = items.some(
+      (item) =>
+        words.banner.test(item.text.trim()) &&
+        item.y < label.y &&
+        label.y - item.y < label.size * 5 &&
+        Math.abs(item.x - label.x) < label.size * 3,
+    );
+    stickers.push({
+      text: `${amount.text.trim()} ${sign.text.trim()}`,
+      x: label.x,
+      y: label.y,
+      banner,
+    });
+  }
+  return stickers;
+}
+
+/**
+ * The offer a bonus sticker marks. The sticker sits in the top left corner of its tile: the
+ * offer is the nearest one whose text and price lie under it, starting at the tile's left edge
+ * or beside the picture. A banner stands left of its tile's text and price, at their height.
+ */
+function bonusOwner(
+  sticker: BonusSticker,
+  offers: readonly LeafletOffer[],
+): LeafletOffer | undefined {
+  if (sticker.banner) {
+    return offers
+      .filter(
+        ({ box }) =>
+          box.x > sticker.x &&
+          box.x - sticker.x <= BONUS_BANNER_REACH &&
+          box.y < sticker.y &&
+          box.y + box.height > sticker.y,
+      )
+      .sort((a, b) => a.box.x - b.box.x)[0];
+  }
+  return offers
+    .map((offer) => ({
+      offer,
+      drop: sticker.y - (offer.box.y + offer.box.height),
+      aside: offer.box.x - sticker.x,
+    }))
+    .filter(
+      ({ drop, aside }) =>
+        drop >= -25 && drop <= BONUS_DROP && aside >= -BONUS_LEFT && aside <= BONUS_RIGHT,
+    )
+    .sort(
+      (a, b) => a.drop + SIDEWAYS * Math.abs(a.aside) - (b.drop + SIDEWAYS * Math.abs(b.aside)),
+    )[0]?.offer;
+}
+
 function pageOffers(
   page: LeafletPage,
   retailer: Retailer,
@@ -1355,6 +1459,12 @@ function pageOffers(
       .filter(({ gap }) => gap <= ONLINE_REACH)
       .sort((a, b) => Number(b.column) - Number(a.column) || a.gap - b.gap)[0];
     if (near) online.add(near.offer);
+  }
+  if (profile.bonus) {
+    for (const sticker of bonusStickers(page.items, profile.bonus)) {
+      const owner = bonusOwner(sticker, offers);
+      if (owner && owner.bonus === undefined) owner.bonus = sticker.text;
+    }
   }
   return {
     offers: offers.filter((offer) => !online.has(offer)),

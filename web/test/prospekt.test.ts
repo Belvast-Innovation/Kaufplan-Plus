@@ -1468,3 +1468,96 @@ describe("what REWE's leaflet of the week after showed", () => {
     });
   });
 });
+
+describe("REWE's bonus stickers", () => {
+  /** The sticker in a tile's top left corner: the amount over the word. */
+  const sticker = (x: number, y: number, amount: string, sign = "€"): Fragment[] => [
+    frag(x, y, 11, BODY, "Bonus"),
+    frag(x + 1, y + 11, 14, BODY, amount),
+    frag(x + (sign === "€" ? 31 : 18), y + 11, 14, BODY, sign),
+  ];
+  const tile = (x: number, top: number, name: string, price: string): Fragment[] =>
+    reweTile(
+      x,
+      top,
+      [
+        [true, name],
+        [false, "versch. Sorten,"],
+        [false, "je 100-g-Pckg."],
+      ],
+      price,
+    );
+  const bonuses = (items: Fragment[]): [string, string | undefined][] =>
+    parseLeaflet([page(items)], "rewe").offers.map((o) => [o.name, o.bonus]);
+
+  it("mark the offer of their tile, not the one beside or above it", () => {
+    const items = [
+      ...tile(18, 620, "Bergkäse", "1.49"),
+      ...tile(18, 440, "Almsalami", "1.99"),
+      ...tile(172, 440, "Hofschinken", "1.39"),
+      ...tile(326, 440, "Landleber", "1.29"),
+      ...sticker(50, 547, "0,10"),
+      ...sticker(203, 548, "10", "%"),
+    ];
+    expect(bonuses(items)).toEqual([
+      ["Bergkäse", undefined],
+      ["Almsalami", "0,10 €"],
+      ["Hofschinken", "10 %"],
+      ["Landleber", undefined],
+    ]);
+  });
+
+  it("mark an offer whose text stands beside the picture, or far down a tall tile", () => {
+    const beside = [...tile(136, 520, "Hauswein", "2.99"), ...sticker(45, 556, "0,20")];
+    expect(bonuses(beside)).toEqual([["Hauswein", "0,20 €"]]);
+    const tall = [
+      ...tile(19, 620, "Obstsaft", "2.29"),
+      ...tile(224, 830, "Obstsalat", "2.39"),
+      ...sticker(50, 873, "0,20"),
+    ];
+    expect(bonuses(tall).sort()).toEqual([
+      ["Obstsaft", "0,20 €"],
+      ["Obstsalat", undefined],
+    ]);
+  });
+
+  it("mark the offer right of a banner that carries the sticker", () => {
+    const items = [
+      frag(43, 724, 10.5, BODY, "zum Aktionspreis"),
+      frag(64, 712, 10.5, BODY, "kaufen,"),
+      ...sticker(73, 682, "0,30"),
+      frag(68, 666, 10.5, BODY, "in der"),
+      frag(58, 653, 10.5, BODY, "REWE App"),
+      frag(61, 641, 10.5, BODY, "sammeln"),
+      ...reweTile(
+        233,
+        715,
+        [
+          [true, "Festsekt"],
+          [false, "trocken oder"],
+          [false, "halbtrocken,"],
+          [false, "11% Vol.,"],
+          [false, "je 0,75-l-Fl."],
+          [false, "(1 l = 3.72)"],
+        ],
+        "2.79",
+      ),
+      ...tile(60, 560, "Kräuterlikör", "14.99"),
+    ];
+    expect(bonuses(items)).toEqual([
+      ["Festsekt", "0,30 €"],
+      ["Kräuterlikör", undefined],
+    ]);
+  });
+
+  it("are not taken from the programme's adverts, nor given to a tile out of reach", () => {
+    const items = [
+      // a headline of the programme, and a sticker over products without a price
+      frag(169, 899, 27.5, BODY, "Bonus"),
+      frag(171, 927, 35, BODY, "0,10"),
+      ...sticker(459, 600, "1,00"),
+      ...tile(18, 300, "Bergkäse", "1.49"),
+    ];
+    expect(bonuses(items)).toEqual([["Bergkäse", undefined]]);
+  });
+});

@@ -192,6 +192,19 @@ describe("stored leaflets", () => {
     expect(records.values.size).toBe(0);
   });
 
+  it("keep the credit of the bonus programme as the parser writes it", () => {
+    const [first] = leaflet.offers;
+    const withBonus = (bonus: unknown) => ({
+      ...leaflet,
+      offers: [{ ...first, bonus }, ...leaflet.offers.slice(1)],
+    });
+    expect(parseStored(withBonus("0,10 €"))?.offers[0]?.bonus).toBe("0,10 €");
+    expect(parseStored(withBonus("10 %"))?.offers[0]?.bonus).toBe("10 %");
+    for (const bad of [0.1, "<b>1 €</b>", "viel", "0.10 €"]) {
+      expect(parseStored(withBonus(bad))).toBeUndefined();
+    }
+  });
+
   it("keep the prices for several pieces, and nothing else in their place", () => {
     const [first] = leaflet.offers;
     const withTiers = (tiers: unknown) => ({

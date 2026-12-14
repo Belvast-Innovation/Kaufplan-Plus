@@ -12,7 +12,7 @@ import {
   sourceOf,
   type ListItem,
 } from "../src/shopping";
-import { multiBuyText, secondPrice, whenText } from "../src/ui/shopping";
+import { bonusText, multiBuyText, secondPrice, whenText } from "../src/ui/shopping";
 
 const box = { x: 0, y: 0, width: 10, height: 10 };
 /** A value of `undefined` leaves the field out, as the parser does. */
@@ -141,6 +141,29 @@ describe("leafletOffers", () => {
     expect(payback?.leaflet?.paybackPrice).toBe("3.99");
   });
 
+  it("passes on the credit of the bonus programme", () => {
+    const [bonus, plain] = convert([
+      read("rewe", "Bergkäse", { bonus: "0,10 €" }),
+      read("rewe", "Almsalami"),
+    ]);
+    expect(bonus?.leaflet?.bonus).toBe("0,10 €");
+    expect(bonus && bonusText(bonus)).toBe("REWE Bonus: 0,10\u00a0€ Guthaben");
+    expect(plain && bonusText(plain)).toBeNull();
+    const all = {
+      query: "",
+      department: null,
+      group: null,
+      week: null,
+      start: null,
+      sort: "name" as const,
+    };
+    const offers = [bonus, plain].filter((o) => o !== undefined);
+    expect(
+      filterOffers(offers, { ...all, bonus: true }, "2026-12-07").map((o) => o.subtitle),
+    ).toEqual(["Bergkäse"]);
+    expect(filterOffers(offers, all, "2026-12-07")).toHaveLength(2);
+  });
+
   it("gives offers without days of their own the leaflet's", () => {
     const [week, permanent, open, late] = convert([
       read("netto", "Landbrot"),
@@ -254,6 +277,15 @@ describe("leaflet offers on the list", () => {
     expect(stored({ retailer: "rewe", page: 2, appPrice: "<b>", doubtful: "yes" })).toEqual({
       retailer: "rewe",
       page: 2,
+    });
+    expect(stored({ retailer: "rewe", page: 2, bonus: "<b>" })).toEqual({
+      retailer: "rewe",
+      page: 2,
+    });
+    expect(stored({ retailer: "rewe", page: 2, bonus: "0,10 €" })).toEqual({
+      retailer: "rewe",
+      page: 2,
+      bonus: "0,10 €",
     });
   });
 
