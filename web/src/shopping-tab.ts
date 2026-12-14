@@ -42,6 +42,7 @@ import {
   addOffer,
   addText,
   clearList,
+  exportList,
   groupItems,
   groupSources,
   hasOffer,
@@ -50,11 +51,15 @@ import {
   LAYOUTS,
   loadList,
   planTrips,
+  MAX_IMPORT_BYTES,
   MAX_ITEMS,
   MAX_TEXT,
+  mergeItems,
+  readExport,
   refreshOffer,
   removeItem,
   removeOffer,
+  replaceList,
   saveList,
   setLayout,
   setPerRetailer,
@@ -62,6 +67,9 @@ import {
   setNote,
   setQuantity,
   setStore,
+  storesDiffer,
+  type ImportedList,
+  type ImportResult,
   type ItemSource,
   type Layout,
   type ListItem,
@@ -69,6 +77,7 @@ import {
   type Trip,
 } from "./shopping";
 import { loadPdfImages } from "./export/jpeg";
+import { download } from "./export/table";
 import { browserRecords } from "./prospekt/idb";
 import { RETAILER_NAMES } from "./prospekt/leaflet";
 import { leafletOffers } from "./prospekt/offers";
@@ -240,6 +249,10 @@ function weekOption(week: OfferWeek): { value: IsoDate; label: string; detail: s
   };
 }
 
+function entries(count: number): string {
+  return count === 1 ? "1 Eintrag" : `${String(count)} Einträge`;
+}
+
 export function mountShopping(root: HTMLElement, ctx: ShoppingContext): ShoppingTab {
   let list: ShoppingList = loadList(storage());
   let stored = true;
@@ -255,6 +268,9 @@ export function mountShopping(root: HTMLElement, ctx: ShoppingContext): Shopping
   let choosing = list.store === null;
   let shown = PAGE_SIZE;
   let confirmClear = false;
+  /** A file that was read and waits for the choice between replacing the list and adding to it. */
+  let pending: ImportedList | null = null;
+  let transferNote = "";
   const filter: OfferFilter = {
     query: "",
     department: null,
@@ -548,6 +564,40 @@ export function mountShopping(root: HTMLElement, ctx: ShoppingContext): Shopping
     h("div", { class: "zprint__go" }, printButton, printNote),
   );
   const clearSlot = h("div", { class: "zactions__clear" });
+  const exportButton = h(
+    "button",
+    { type: "button", class: "btn btn--sm btn--text", on: { click: exportFile } },
+    icon("download"),
+    "Zettel exportieren",
+  );
+  const importInput = h("input", {
+    type: "file",
+    accept: "application/json,.json",
+    class: "visually-hidden",
+    tabindex: "-1",
+    "aria-hidden": "true",
+    on: { change: () => void readFile() },
+  });
+  const importButton = h(
+    "button",
+    {
+      type: "button",
+      class: "btn btn--sm btn--text",
+      "data-focus": "import",
+      on: {
+        click: () => {
+          importInput.click();
+        },
+      },
+    },
+    icon("upload"),
+    "Zettel importieren",
+  );
+  const transferSlot = h("div", { class: "zactions__transfer" });
+  const transferText = h("p", {
+    class: "supporting-text zactions__note",
+    role: "status",
+  });
   const listStatus = banner("receipt_long");
   const storageNote = h("p", { class: "supporting-text zlist__storage" });
   const groups = h("div", { class: "zgroups" });
@@ -559,7 +609,9 @@ export function mountShopping(root: HTMLElement, ctx: ShoppingContext): Shopping
       { class: "card search-card zactions", "aria-label": "Einkaufszettel bearbeiten" },
       textForm,
       printBox,
-      h("div", { class: "zactions__row" }, clearSlot),
+      h("div", { class: "zactions__row" }, transferSlot, clearSlot),
+      importInput,
+      transferText,
       storageNote,
     ),
     h("div", { class: "status-bar status-bar--single" }, listStatus.box),
@@ -583,6 +635,9 @@ export function mountShopping(root: HTMLElement, ctx: ShoppingContext): Shopping
   // ---------- State changes ----------
   function change(next: ShoppingList, rerender = true): void {
     if (next === list) return;
+    confirmClear = false;
+    pending = null;
+    transferNote = "";
     list = next;
     stored = saveList(storage(), list);
     ctx.onCount(list.items.length);
@@ -875,6 +930,147 @@ export function mountShopping(root: HTMLElement, ctx: ShoppingContext): Shopping
     moreButton.hidden = found.length <= shown;
   }
 
+  // ---------- Export and import ----------
+  function exportFile(): void {
+    if (!list.items.length) return;
+    const now = ctx.now();
+    const blob = new Blob([exportList(list, now.toISOString())], { type: "application/json" });
+    download(blob, `Einkaufszettel-${berlinToday(now)}.json`);
+    transferNote = `${entries(list.items.length)} als Datei gespeichert. Sie lässt sich hier oder in einem anderen Browser wieder importieren.`;
+    renderTransfer();
+  }
+
+  function showTransfer(note: string, focus = "import"): void {
+    pending = null;
+    transferNote = note;
+    renderList();
+    root.querySelector<HTMLElement>(`[data-focus="${CSS.escape(focus)}"]`)?.focus();
+  }
+
+  async function readFile(): Promise<void> {
+    const [file] = importInput.files ?? [];
+    importInput.value = ""; // the same file can be chosen again
+    if (!file) return;
+    confirmClear = false;
+    if (file.size > MAX_IMPORT_BYTES) {
+      showTransfer("Die Datei ist zu groß für einen Einkaufszettel.");
+      return;
+    }
+    let result: ImportResult;
+    try {
+      result = readExport(await file.text());
+    } catch {
+      result = { ok: false, reason: "invalid" };
+    }
+    if (!result.ok) {
+      showTransfer(
+        result.reason === "newer"
+          ? "Die Datei stammt aus einer neueren Version dieser Seite und lässt sich hier nicht lesen."
+          : "Die Datei ist kein exportierter Einkaufszettel.",
+      );
+      return;
+    }
+    if (!result.list.items.length) {
+      showTransfer(`Die Datei enthält keine Einträge für diese Seite.${leftOut(result)}`);
+      return;
+    }
+    if (!list.items.length) {
+      importList(result, true);
+      return;
+    }
+    pending = result;
+    transferNote = "";
+    renderList();
+    root.querySelector<HTMLElement>('[data-focus="import-no"]')?.focus();
+  }
+
+  /** What of the file is not taken over, as sentences after the result. */
+  function leftOut(imported: ImportedList, duplicates = 0, overflow = 0): string {
+    const parts = [
+      duplicates
+        ? `${entries(duplicates)} ${duplicates === 1 ? "stand" : "standen"} schon auf dem Zettel.`
+        : "",
+      overflow
+        ? `${entries(overflow)} ${overflow === 1 ? "passte" : "passten"} nicht mehr auf den Zettel.`
+        : "",
+      imported.foreign
+        ? `${entries(imported.foreign)} anderer Händler ${imported.foreign === 1 ? "wurde" : "wurden"} ausgelassen.`
+        : "",
+      imported.unreadable
+        ? `${entries(imported.unreadable)} ${imported.unreadable === 1 ? "war" : "waren"} nicht lesbar.`
+        : "",
+    ].filter(Boolean);
+    return parts.length ? ` ${parts.join(" ")}` : "";
+  }
+
+  function importList(imported: ImportedList, replace: boolean): void {
+    const base = replace ? { ...replaceList(list, imported.list), items: [] } : list;
+    const merged = mergeItems(base, imported.list.items, newId);
+    const storeChanged = merged.list.store?.id !== list.store?.id;
+    const note =
+      (merged.added ? `${entries(merged.added)} importiert.` : "Nichts importiert.") +
+      leftOut(imported, merged.duplicates, merged.overflow);
+    if (merged.list.store) choosing = false;
+    view = "zettel";
+    change(merged.list);
+    showTransfer(note);
+    if (storeChanged) void loadOffers();
+  }
+
+  function transferControls(): HTMLElement[] {
+    const waiting = pending;
+    if (!waiting) {
+      exportButton.disabled = list.items.length === 0;
+      return [exportButton, importButton];
+    }
+    const other = storesDiffer(list, waiting.list);
+    const choice = (label: string, replace: boolean, tone: string): HTMLElement =>
+      h(
+        "button",
+        {
+          type: "button",
+          class: `btn btn--sm ${tone}`,
+          on: {
+            click: () => {
+              importList(waiting, replace);
+            },
+          },
+        },
+        label,
+      );
+    return [
+      h(
+        "span",
+        { class: "zactions__ask" },
+        other
+          ? `Die Datei gehört zu einer anderen Filiale (${waiting.list.store?.name ?? ""}) und kann den Zettel nur ersetzen. ${entries(waiting.list.items.length)} importieren?`
+          : `${entries(waiting.list.items.length)} aus der Datei: Zettel ersetzen oder ergänzen?`,
+      ),
+      choice("Ersetzen", true, "btn--tonal"),
+      ...(other ? [] : [choice("Hinzufügen", false, "btn--tonal")]),
+      h(
+        "button",
+        {
+          type: "button",
+          class: "btn btn--sm btn--text",
+          "data-focus": "import-no",
+          on: {
+            click: () => {
+              showTransfer("");
+            },
+          },
+        },
+        "Abbrechen",
+      ),
+    ];
+  }
+
+  function renderTransfer(): void {
+    replaceChildren(transferSlot, ...transferControls());
+    transferText.textContent = transferNote;
+    transferText.hidden = transferNote === "";
+  }
+
   function renderList(): void {
     const day = today();
     const kaufland = offersFor === list.store?.id ? byKey : null;
@@ -888,59 +1084,63 @@ export function mountShopping(root: HTMLElement, ctx: ShoppingContext): Shopping
       LAYOUTS.map((value) => ({ value, label: LAYOUT_LABELS[value] })),
       list.layout,
     );
+    // A question stands alone in the row.
     replaceChildren(
       clearSlot,
-      ...(confirmClear
-        ? [
-            h("span", { class: "zactions__ask" }, "Alle Einträge löschen?"),
-            h(
-              "button",
-              {
-                type: "button",
-                class: "btn btn--sm btn--tonal",
-                on: {
-                  click: () => {
-                    confirmClear = false;
-                    change(clearList(list));
+      ...(pending
+        ? []
+        : confirmClear
+          ? [
+              h("span", { class: "zactions__ask" }, "Alle Einträge löschen?"),
+              h(
+                "button",
+                {
+                  type: "button",
+                  class: "btn btn--sm btn--tonal",
+                  on: {
+                    click: () => {
+                      confirmClear = false;
+                      change(clearList(list));
+                    },
                   },
                 },
-              },
-              "Ja, leeren",
-            ),
-            h(
-              "button",
-              {
-                type: "button",
-                class: "btn btn--sm btn--text",
-                on: {
-                  click: () => {
-                    confirmClear = false;
-                    renderList();
+                "Ja, leeren",
+              ),
+              h(
+                "button",
+                {
+                  type: "button",
+                  class: "btn btn--sm btn--text",
+                  on: {
+                    click: () => {
+                      confirmClear = false;
+                      renderList();
+                    },
                   },
                 },
-              },
-              "Abbrechen",
-            ),
-          ]
-        : [
-            h(
-              "button",
-              {
-                type: "button",
-                class: "btn btn--sm btn--text",
-                ...(count === 0 && { disabled: true }),
-                on: {
-                  click: () => {
-                    confirmClear = true;
-                    renderList();
+                "Abbrechen",
+              ),
+            ]
+          : [
+              h(
+                "button",
+                {
+                  type: "button",
+                  class: "btn btn--sm btn--text",
+                  ...(count === 0 && { disabled: true }),
+                  on: {
+                    click: () => {
+                      confirmClear = true;
+                      renderList();
+                    },
                   },
                 },
-              },
-              icon("delete"),
-              "Zettel leeren",
-            ),
-          ]),
+                icon("delete"),
+                "Zettel leeren",
+              ),
+            ]),
     );
+    renderTransfer();
     storageNote.textContent = stored
       ? "Der Zettel wird nur in diesem Browser gespeichert, nicht auf einem Server."
       : "Dieser Browser erlaubt kein Speichern: Der Zettel geht beim Schließen der Seite verloren.";
