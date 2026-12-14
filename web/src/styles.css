@@ -3220,7 +3220,8 @@ button.segment:disabled {
 }
 
 .zoffer__late:first-child,
-.zoffer__multi:first-child {
+.zoffer__multi:first-child,
+.zoffer__bonus:first-child {
   border-radius: var(--shape-md) 0 var(--shape-md) 0;
 }
 
@@ -3233,6 +3234,19 @@ button.segment:disabled {
   color: #ffffff;
   font-size: 0.8125rem;
   font-weight: 600;
+  line-height: 24px;
+}
+
+/* Credit of the retailer's bonus programme for buying the offer. */
+.zoffer__bonus {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 0 var(--shape-md) var(--shape-md) 0;
+  background: #6a3d9a; /* on the white picture in both schemes */
+  color: #ffffff;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
   line-height: 24px;
 }
 

@@ -62,6 +62,10 @@ export function messagePack(multiBuy: readonly string[]): Pack | undefined {
   return parsePack({ count, each, source: "kaufland" });
 }
 
+/** The credit of a bonus programme as a leaflet's parser writes it: "0,10 €" or "10 %". */
+export const isBonus = (value: unknown): value is string =>
+  typeof value === "string" && /^\d{1,3}(?:,\d\d)? [€%]$/.test(value);
+
 /** Where an offer read from an imported leaflet comes from, and what only leaflets print. */
 export interface LeafletSource {
   retailer: "rewe" | "netto";
@@ -70,6 +74,8 @@ export interface LeafletSource {
   appPrice?: string;
   /** The lower price for holders of the PAYBACK card. */
   paybackPrice?: string;
+  /** Credit of the retailer's bonus programme for buying the offer: "0,10 €" or "10 %". */
+  bonus?: string;
   /** Of the regular assortment: not a weekly offer. */
   permanent?: true;
   /** Pack size and base price do not give the price: to be compared with the leaflet. */
@@ -450,6 +456,8 @@ export interface OfferFilter {
   multiBuy?: boolean;
   /** Only offers with a price for holders of the Kaufland Card. */
   card?: boolean;
+  /** Only a leaflet's offers that add to the credit of the retailer's bonus programme. */
+  bonus?: boolean;
 }
 
 /**
@@ -491,6 +499,7 @@ function matching(offers: readonly Offer[], filter: OfferFilter, today: IsoDate)
     if (filter.start !== null && offer.salesFrom !== filter.start) return false;
     if (filter.multiBuy && !isMultiBuy(offer)) return false;
     if (filter.card && offer.cardPrice === undefined) return false;
+    if (filter.bonus && offer.leaflet?.bonus === undefined) return false;
     if (!words.length) return true;
     const text = normalize(`${offer.title} ${offer.subtitle} ${offer.description ?? ""}`);
     return words.every((word) => text.includes(word));

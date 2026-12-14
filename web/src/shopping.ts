@@ -10,6 +10,7 @@ import type { IsoDate } from "./data";
 import {
   compareDepartments,
   departmentOf,
+  isBonus,
   NO_DEPARTMENT,
   parsePack,
   type LeafletSource,
@@ -91,11 +92,13 @@ function storedLeaflet(raw: unknown): LeafletSource | undefined {
     typeof value === "string" && PRICE.test(value) ? value : undefined;
   const appPrice = price(raw.appPrice);
   const paybackPrice = price(raw.paybackPrice);
+  const bonus = isBonus(raw.bonus) ? raw.bonus : undefined;
   return {
     retailer,
     page,
     ...(appPrice !== undefined && { appPrice }),
     ...(paybackPrice !== undefined && { paybackPrice }),
+    ...(bonus !== undefined && { bonus }),
     ...(raw.permanent === true && { permanent: true as const }),
     ...(raw.doubtful === true && { doubtful: true as const }),
   };

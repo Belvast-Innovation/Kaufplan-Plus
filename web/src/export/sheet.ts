@@ -27,6 +27,7 @@ import {
 import { formatPrice } from "../ui/cards";
 import { RETAILER_NAMES } from "../prospekt/leaflet";
 import {
+  bonusText,
   multiBuyText,
   offerNames,
   pageText,
@@ -219,7 +220,7 @@ function facts(item: ListItem, { today, showLate, named }: Context): Facts {
       label: `${fact.card ? "Mit Karte: " : ""}${fact.label ?? ""}`.trim(),
       value: fact.value,
     })),
-    multiBuy: multiBuyText(offer) ?? "",
+    multiBuy: [multiBuyText(offer), bonusText(offer)].filter(Boolean).join(" · "),
     when: offer.salesTo < today ? `Abgelaufen: ${salesText(offer)}` : whenText(offer),
     late: late === null ? "" : `erst ab ${late}.`,
     department: departmentOf(offer),

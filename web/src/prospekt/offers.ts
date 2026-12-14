@@ -77,6 +77,7 @@ export function leafletOffers(leaflet: ImportedLeaflet): Offer[] {
     const source: LeafletSource = { retailer: read.retailer, page: read.page };
     if (read.appPrice) source.appPrice = read.appPrice;
     if (read.paybackPrice) source.paybackPrice = read.paybackPrice;
+    if (read.bonus) source.bonus = read.bonus;
     if (read.permanent) source.permanent = true;
     if (read.priceCheck === "contradicted") source.doubtful = true;
     const salesFrom = read.validFrom ?? from;

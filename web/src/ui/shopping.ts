@@ -118,6 +118,14 @@ export function multiBuyText(
   return message;
 }
 
+/** "REWE Bonus: 0,10 € Guthaben": what buying a leaflet's offer adds to the bonus credit. */
+export function bonusText(offer: Pick<Offer, "leaflet">): string | null {
+  const { leaflet } = offer;
+  return leaflet?.bonus
+    ? `${RETAILER_NAMES[leaflet.retailer]} Bonus: ${leaflet.bonus.replace(" ", "\u00a0")} Guthaben`
+    : null;
+}
+
 /** "12 für": goes before the total price of a multi-buy offer. */
 export function packPrefix(offer: Pick<Offer, "pack">): string | null {
   return offer.pack ? `${String(offer.pack.count)}\u00a0für` : null;
@@ -318,10 +326,12 @@ function unitFact(fact: UnitFact, className: string): HTMLLIElement {
 function conditions(offer: Offer, className: string): Child[] {
   const facts = unitFacts(offer);
   const multiBuy = multiBuyText(offer);
+  const bonus = bonusText(offer);
   return [
     facts.length > 0 &&
       h("ul", { class: `${className}__units` }, ...facts.map((fact) => unitFact(fact, className))),
     multiBuy && h("p", { class: `${className}__extra` }, multiBuy),
+    bonus && h("p", { class: `${className}__extra` }, bonus),
   ];
 }
 
@@ -360,7 +370,11 @@ export function renderOfferTile(
     "li",
     { class: `zoffer${onList ? " zoffer--picked" : ""}`, "data-key": offer.key },
     h("div", { class: "zoffer__media" }, tilePicture(offer)),
-    (discount !== null || late !== null || multi || leaflet?.doubtful) &&
+    (discount !== null ||
+      late !== null ||
+      multi ||
+      leaflet?.bonus !== undefined ||
+      leaflet?.doubtful === true) &&
       h(
         "p",
         { class: "zoffer__badges" },
@@ -368,6 +382,8 @@ export function renderOfferTile(
           h("span", { class: "zoffer__discount" }, `−${String(discount)}\u00a0%`),
         late !== null && h("span", { class: "zoffer__late" }, `ab ${late}.`),
         multi && h("span", { class: "zoffer__multi" }, "Mehrkauf"),
+        leaflet?.bonus &&
+          h("span", { class: "zoffer__bonus" }, `Bonus ${leaflet.bonus.replace(" ", "\u00a0")}`),
         leaflet?.doubtful &&
           h(
             "span",

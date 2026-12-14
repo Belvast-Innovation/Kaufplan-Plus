@@ -4,6 +4,7 @@
  */
 
 import type { IsoDate } from "../data";
+import { isBonus } from "../offers";
 import { isPicture } from "./pictures";
 import {
   RETAILERS,
@@ -135,6 +136,7 @@ function isOffer(value: unknown, retailer: Retailer): value is LeafletOffer {
       (key) => value[key] === undefined || isPrice(value[key]),
     ) &&
     ["validFrom", "validTo"].every((key) => value[key] === undefined || isDay(value[key])) &&
+    (value.bonus === undefined || isBonus(value.bonus)) &&
     (value.tiers === undefined || (Array.isArray(value.tiers) && value.tiers.every(isTier))) &&
     (value.picture === undefined || isPicture(value.picture))
   );

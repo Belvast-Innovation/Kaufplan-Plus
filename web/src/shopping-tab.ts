@@ -403,6 +403,11 @@ export function mountShopping(root: HTMLElement, ctx: ShoppingContext): Shopping
     filter.multiBuy = on;
     refilter();
   });
+  const bonusSwitch = switchField("Bonus", "Nur Angebote mit Bonus-Guthaben", (on) => {
+    filter.bonus = on;
+    refilter();
+  });
+  bonusSwitch.hidden = true;
   const offersStatus = banner("sell");
   const offersAge = banner("schedule");
   const offerGrid = h("ol", { class: "zoffers", "aria-label": "Angebote der Filiale" });
@@ -446,7 +451,7 @@ export function mountShopping(root: HTMLElement, ctx: ShoppingContext): Shopping
         ),
         sortSwitch.field,
       ),
-      h("div", { class: "zfilters__row" }, cardSwitch, multiSwitch),
+      h("div", { class: "zfilters__row" }, cardSwitch, multiSwitch, bonusSwitch),
       groupField,
     ),
     h("div", { class: "status-bar" }, offersStatus.box, offersAge.box),
@@ -740,11 +745,16 @@ export function mountShopping(root: HTMLElement, ctx: ShoppingContext): Shopping
     const day = today();
     const leaflet = source === "kaufland" ? null : source;
     const offers = leaflet ? (leaflets.get(leaflet)?.offers ?? null) : kauflandOffers;
-    // Card prices and multi-buy offers are Kaufland's; a leaflet's offers are not filtered by them.
+    // Card prices and multi-buy offers are Kaufland's; a leaflet's offers are not filtered by
+    // them. The bonus switch is there for a leaflet that prints a bonus on some offer.
+    const withBonus = leaflet !== null && (offers?.some((o) => o.leaflet?.bonus) ?? false);
     cardSwitch.hidden = leaflet !== null;
     multiSwitch.hidden = leaflet !== null;
+    bonusSwitch.hidden = !withBonus;
     const applied = (): OfferFilter =>
-      leaflet ? { ...filter, card: false, multiBuy: false } : filter;
+      leaflet
+        ? { ...filter, card: false, multiBuy: false, bonus: withBonus && filter.bonus === true }
+        : { ...filter, bonus: false };
     if (!leaflet && !list.store) {
       offersStatus.text.textContent = "Wähle oben eine Filiale, um ihre Angebote zu sehen.";
       offersAge.box.hidden = true;
