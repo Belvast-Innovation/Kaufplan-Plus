@@ -70,8 +70,9 @@ export interface LeafletOffer {
   /** Lower prices from a number of pieces on ("ab 2 Kisten je 11.99"), fewest first. */
   tiers?: Tier[];
   /**
-   * What buying the offer adds to the credit of the retailer's bonus programme, as printed:
-   * "0,10 €" or "10 %". Not a lower price: the credit is paid with on a later purchase.
+   * What buying the offer adds to the account of the retailer's bonus programme, as printed:
+   * "0,10 €" or "10 %" of credit, or "20 Punkte" of PAYBACK. Not a lower price: it is paid
+   * with on a later purchase.
    */
   bonus?: string;
   /** The leaflet's own heading of the page, e.g. "Fleisch & Wurst". */
@@ -155,10 +156,19 @@ interface Profile {
    */
   online?: { page: RegExp; section: RegExp; sticker: RegExp; travel: RegExp };
   /**
-   * The word under the amount on the sticker of the bonus programme, and words of the round
-   * banner that carries the same sticker next to a large tile's price instead of over a tile.
+   * The sticker of the bonus programme: the `label` under the `amount`. With `sign`, a sign
+   * right of the amount ("€", "%") belongs to it; without, `unit` names what is counted. The
+   * sticker sits in the top left "corner" of its tile, or "above" its offer's price. `banner`:
+   * words of the round banner that carries the sticker beside a large tile's price instead.
    */
-  bonus?: { label: RegExp; banner: RegExp };
+  bonus?: {
+    label: RegExp;
+    amount: RegExp;
+    sign?: RegExp;
+    unit?: string;
+    place: "corner" | "above";
+    banner?: RegExp;
+  };
   /** Validity printed in the leaflet: the whole leaflet (`first`) or page by page. */
   validity: (text: string) => Validity | undefined;
   validityPerPage: boolean;
@@ -184,7 +194,13 @@ const PROFILES: Record<Retailer, Profile> = {
     isName: (line) => /Black|Bold/.test(line.font),
     labels: /^(?:Aktion|Knaller|Neu|Vegan|Tiefpreis)$/i,
     unit: /\bje (?:[^,()]|(?<=\d),(?=\d))+/,
-    bonus: { label: /^Bonus$/, banner: /^(?:sammeln|REWE App)$/ },
+    bonus: {
+      label: /^Bonus$/,
+      amount: /^\d{1,3}(?:,\d\d)?$/,
+      sign: /^[€%]$/,
+      place: "corner",
+      banner: /^(?:sammeln|REWE App)$/,
+    },
     validity: (text) => {
       const m = /Gültig ab (\d\d)\.(\d\d)\.(\d{4})/.exec(text);
       if (!m) return undefined;
@@ -204,6 +220,13 @@ const PROFILES: Record<Retailer, Profile> = {
       /^(?:SPAREN|Dauertiefpreis|(?:auch|nur) online|auch|nur|online|ab|je|Aktion|PROTEIN|unverpackt|pro (?:100 ?g|kg)|bis zu|mit|ohne PAYBACK|max\. Abgabemenge.*|UVP)$/i,
     unit: new RegExp(`(?:^| )(${QUANTITY}[^()]*)`),
     section: /<<page-section>>(.+?)<<\/>>/,
+    // "20" over "Extra°Punkte"; coupons ("44FACH °P auf …") are for whole groups of goods.
+    bonus: {
+      label: /^Extra°Punkte$/,
+      amount: /^(?:\d{1,4}|\d{1,3}\.\d{3})$/,
+      unit: "Punkte",
+      place: "above",
+    },
     online: {
       page: /^netto-(?:online|reisen)\.de$/,
       section: /^(?:Online|Reise)$/,
@@ -278,6 +301,8 @@ const BONUS_DROP = 300; // how far under its sticker the text of a tall tile may
 const BONUS_LEFT = 45; // the sticker sits in the tile's corner, a little right of the text's edge,
 const BONUS_RIGHT = 130; // … or left of a text that stands beside the picture
 const BONUS_BANNER_REACH = 260; // how far right of a banner its tile's text and price may start
+const BONUS_OVER_PRICE = 100; // how far over text and price a sticker above the price may sit
+const BONUS_SLACK = 15; // … and how far beside them
 
 const EUROS = /^(?:\d{1,4}|\d{1,3}\.\d{3})\.$/; // "3.", "1299.", "1.499."
 
@@ -1002,69 +1027,74 @@ function tableRows(items: readonly Fragment[], used: Set<Fragment>, labels: RegE
   return rows;
 }
 
-const BONUS_AMOUNT = /^\d{1,3}(?:,\d\d)?$/;
-
 interface BonusSticker {
-  /** "0,10 €" or "10 %" */
+  /** "0,10 €", "10 %" or "20 Punkte" */
   text: string;
   x: number;
   y: number;
-  /** In a round banner beside a large tile's price, not in the corner of a tile. */
-  banner: boolean;
+  place: "corner" | "above" | "banner";
 }
 
-/** The stickers of the bonus programme: an amount with "€" or "%" right over the word. */
+/** The stickers of the bonus programme: an amount right over the programme's word. */
 function bonusStickers(
   items: readonly Fragment[],
-  words: { label: RegExp; banner: RegExp },
+  mark: NonNullable<Profile["bonus"]>,
 ): BonusSticker[] {
   const stickers: BonusSticker[] = [];
   for (const label of items) {
-    if (label.size >= BONUS_LABEL_SIZE || !words.label.test(label.text.trim())) continue;
+    if (label.size >= BONUS_LABEL_SIZE || !mark.label.test(label.text.trim())) continue;
     const over = (item: Fragment): boolean =>
       item.y > label.y + label.size * 0.5 && item.y < label.y + label.size * 1.6;
     const amount = items.find(
       (item) =>
         over(item) &&
-        Math.abs(item.x - label.x) < label.size &&
-        BONUS_AMOUNT.test(item.text.trim()),
+        item.x > label.x - label.size &&
+        item.x < label.x + label.size * 2 &&
+        mark.amount.test(item.text.trim()),
     );
     if (!amount) continue;
-    const sign = items.find(
-      (item) =>
-        over(item) &&
-        item.x > amount.x &&
-        item.x < amount.x + label.size * 4 &&
-        /^[€%]$/.test(item.text.trim()),
-    );
-    if (!sign) continue;
-    const banner = items.some(
-      (item) =>
-        words.banner.test(item.text.trim()) &&
-        item.y < label.y &&
-        label.y - item.y < label.size * 5 &&
-        Math.abs(item.x - label.x) < label.size * 3,
-    );
+    const { sign, banner } = mark;
+    const signed = sign
+      ? items.find(
+          (item) =>
+            over(item) &&
+            item.x > amount.x &&
+            item.x < amount.x + label.size * 4 &&
+            sign.test(item.text.trim()),
+        )
+      : undefined;
+    if (sign && !signed) continue;
+    const inBanner =
+      banner !== undefined &&
+      items.some(
+        (item) =>
+          banner.test(item.text.trim()) &&
+          item.y < label.y &&
+          label.y - item.y < label.size * 5 &&
+          Math.abs(item.x - label.x) < label.size * 3,
+      );
     stickers.push({
-      text: `${amount.text.trim()} ${sign.text.trim()}`,
-      x: label.x,
+      text: `${amount.text.trim()} ${signed?.text.trim() ?? mark.unit ?? ""}`.trim(),
+      // the middle of the word, which is centred under the amount
+      x: mark.place === "above" ? label.x + label.width / 2 : label.x,
       y: label.y,
-      banner,
+      place: inBanner ? "banner" : mark.place,
     });
   }
   return stickers;
 }
 
 /**
- * The offer a bonus sticker marks. The sticker sits in the top left corner of its tile: the
- * offer is the nearest one whose text and price lie under it, starting at the tile's left edge
- * or beside the picture. A banner stands left of its tile's text and price, at their height.
+ * The offer a bonus sticker marks. In the top left corner of a tile: the nearest offer whose
+ * text and price lie under it, starting at the tile's left edge or beside the picture. In a
+ * banner: the offer right of it, at its height. Above a price: the offer whose text and price
+ * reach under the sticker, or stand beside it in a narrow tile.
  */
 function bonusOwner(
   sticker: BonusSticker,
   offers: readonly LeafletOffer[],
 ): LeafletOffer | undefined {
-  if (sticker.banner) {
+  if (sticker.place === "banner") {
     return offers
       .filter(
         ({ box }) =>
@@ -1074,6 +1104,18 @@ function bonusOwner(
           box.y + box.height > sticker.y,
       )
       .sort((a, b) => a.box.x - b.box.x)[0];
+  }
+  if (sticker.place === "above") {
+    return offers
+      .map((offer) => ({ offer, drop: sticker.y - (offer.box.y + offer.box.height) }))
+      .filter(
+        ({ offer: { box }, drop }) =>
+          box.x - BONUS_SLACK <= sticker.x &&
+          sticker.x <= box.x + box.width + BONUS_SLACK &&
+          drop <= BONUS_OVER_PRICE &&
+          sticker.y > box.y,
+      )
+      .sort((a, b) => Math.abs(a.drop) - Math.abs(b.drop))[0]?.offer;
   }
   return offers
     .map((offer) => ({

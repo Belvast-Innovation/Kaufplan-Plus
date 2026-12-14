@@ -1561,3 +1561,46 @@ describe("REWE's bonus stickers", () => {
     expect(bonuses(items)).toEqual([["Bergkäse", undefined]]);
   });
 });
+
+describe("Netto's stickers of extra PAYBACK points", () => {
+  const POINTS = "PAYBACK-Bold";
+  /** The sticker over a tile's price: the number over the word, each printed twice. */
+  const sticker = (x: number, y: number, amount: string): Fragment[] =>
+    [0, 1].flatMap(() => [
+      { ...frag(x, y, 9.3, POINTS, "Extra°Punkte"), width: 50 },
+      frag(x + 13, y + 11, 20, POINTS, amount),
+    ]);
+  const header = [frag(180, 800, 14, NAME, "Montag 14.12. – Samstag 19.12.26")];
+  const points = (items: Fragment[]): [string, string | undefined][] =>
+    parseLeaflet([page([...header, ...items])], "netto")
+      .offers.map((o): [string, string | undefined] => [o.name, o.bonus])
+      .sort();
+
+  it("mark the offer under them, not the one beside it", () => {
+    const items = [
+      ...nettoTile(26, 430, ["Landbrot"], ["1000 g"], "1.29"),
+      ...nettoTile(204, 430, ["Hofsalat"], ["400 g"], "1.99"),
+      ...nettoTile(383, 430, ["Malzbräu"], ["20 x 0,5 Liter"], "9.99"),
+      ...sticker(200, 470, "20"),
+      ...sticker(380, 500, "1.000"),
+    ];
+    expect(points(items)).toEqual([
+      ["Hofsalat", "20 Punkte"],
+      ["Landbrot", undefined],
+      ["Malzbräu", "1.000 Punkte"],
+    ]);
+  });
+
+  it("are left alone over something that is no offer, and in coupons", () => {
+    const items = [
+      ...nettoTile(204, 430, ["Hofsalat"], ["400 g"], "1.99"),
+      // over a prepaid card without a price, far from every offer
+      ...sticker(40, 700, "500"),
+      // a coupon for a whole group of goods
+      frag(95, 494, 34, "PAYBACK-Regular", "44"),
+      frag(127, 494, 23, "PAYBACK-Regular", "FACH"),
+      frag(173, 494, 23, "PAYBACK-Regular", "°P"),
+    ];
+    expect(points(items)).toEqual([["Hofsalat", undefined]]);
+  });
+});

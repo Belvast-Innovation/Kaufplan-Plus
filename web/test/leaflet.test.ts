@@ -200,7 +200,8 @@ describe("stored leaflets", () => {
     });
     expect(parseStored(withBonus("0,10 €"))?.offers[0]?.bonus).toBe("0,10 €");
     expect(parseStored(withBonus("10 %"))?.offers[0]?.bonus).toBe("10 %");
-    for (const bad of [0.1, "<b>1 €</b>", "viel", "0.10 €"]) {
+    expect(parseStored(withBonus("1.000 Punkte"))?.offers[0]?.bonus).toBe("1.000 Punkte");
+    for (const bad of [0.1, "<b>1 €</b>", "viel", "0.10 €", "20 <i>Punkte</i>"]) {
       expect(parseStored(withBonus(bad))).toBeUndefined();
     }
   });
