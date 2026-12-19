@@ -351,8 +351,18 @@ describe("products side by side", () => {
     const inner = image(74, 185, 106, 325, { object: "bottle", pixelWidth: 200, pixelHeight: 876 });
     const pictures = choosePictures([page([above, outer, inner])], offers);
     // Drawn at two offers, the image would pass for a seal and be nobody's.
-    expect(pictures.find((picture) => picture.offer === 1)).toMatchObject({ x0: 74, x1: 106 });
+    expect(pictures.find((picture) => picture.offer === 1)).toMatchObject({ x0: 29, x1: 106 });
     expect(pictures.find((picture) => picture.offer === 0)).toMatchObject({ x0: 36, x1: 122 });
+  });
+
+  it("takes two slim sausages of one image, standing apart, as one picture", () => {
+    const offers = [offer("Quux Salami", 446, 36, 160, 64), offer("Xyzzy Saft", 50, 600)];
+    const sausage = { object: "sausage", pixelWidth: 27, pixelHeight: 231 };
+    const [picture] = choosePictures(
+      [page([image(493, 107, 512, 274, sausage), image(530, 107, 549, 274, sausage)])],
+      offers,
+    );
+    expect(picture).toMatchObject({ offer: 0, x0: 493, x1: 549 });
   });
 
   it("does not join one image that two offers side by side both show", () => {

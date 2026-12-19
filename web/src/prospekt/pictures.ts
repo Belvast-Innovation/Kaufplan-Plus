@@ -63,7 +63,7 @@ export interface Picture extends Area {
 }
 
 const MIN_SIDE = 25; // smaller images are icons and seals,
-const SLIM_SIDE = 20; // … unless it is this wide at least
+const SLIM_SIDE = 18; // … unless it is this wide at least
 const SLIM = 4; // … and so many times as tall as wide: a slim product standing upright
 const SAME_SIZE = 1.5; // two products of one offer differ by no more than this in width or height
 const LARGE_SHARE = 0.5; // up to this, it may be the photograph of the one offer set on it
@@ -122,13 +122,16 @@ function touching(a: PlacedImage, b: PlacedImage, by = TOUCH): boolean {
   return a.x0 <= b.x1 + by && b.x0 <= a.x1 + by && a.y0 <= b.y1 + by && b.y0 <= a.y1 + by;
 }
 
+/** Standing at one height. */
+function level(a: PlacedImage, b: PlacedImage): boolean {
+  return Math.abs(a.y0 - b.y0) <= NEXT && Math.abs(a.y1 - b.y1) <= NEXT;
+}
+
 /** Side by side at one height, with less than two thirds of their width between them. */
 function paired(a: PlacedImage, b: PlacedImage): boolean {
   const width = Math.min(a.x1 - a.x0, b.x1 - b.x0);
   const between = Math.max(a.x0 - b.x1, b.x0 - a.x1);
-  return (
-    Math.abs(a.y0 - b.y0) <= NEXT && Math.abs(a.y1 - b.y1) <= NEXT && between <= (width * 2) / 3
-  );
+  return level(a, b) && between <= (width * 2) / 3;
 }
 
 const sizeKey = (image: PlacedImage): string =>
@@ -651,7 +654,12 @@ function choose(
             const alike = turned(candidate.image) === turned(best.image);
             const joins = (member: Near): boolean =>
               alike
-                ? touching(member.image, candidate.image)
+                ? touching(member.image, candidate.image) ||
+                  // two of one product, or two products of a size, stand side by side
+                  (level(member.image, candidate.image) &&
+                    (member.image.object === candidate.image.object ||
+                      (sized(member.image, candidate.image) &&
+                        touching(member.image, candidate.image, NEXT))))
                 : within(candidate.image, member.image) >= LYING_ON;
             if (group.some(joins)) {
               group.push(candidate);
