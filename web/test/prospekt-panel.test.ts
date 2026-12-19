@@ -159,7 +159,7 @@ describe("the import panel", () => {
     await settle();
     await choose();
     expect(text(".zimport__status")).toBe(
-      "Die Datei wurde nicht als Prospekt von REWE oder Netto erkannt.",
+      "Die Datei wurde nicht als Prospekt von REWE, Netto oder EDEKA erkannt.",
     );
     expect(text(".zimport__title")).toBe("REWE-Prospekt");
     expect(records.values.size).toBe(1);

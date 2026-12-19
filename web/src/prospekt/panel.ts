@@ -38,8 +38,21 @@ export interface LeafletPanel {
   load(): void;
 }
 
-const SITES: Record<Retailer, string> = { rewe: "rewe.de", netto: "netto-online.de" };
-const STORES: Record<Retailer, string> = { rewe: "deines Marktes", netto: "deiner Filiale" };
+const SITES: Record<Retailer, string> = {
+  rewe: "rewe.de",
+  netto: "netto-online.de",
+  edeka: "edeka.de",
+};
+const STORES: Record<Retailer, string> = {
+  rewe: "deines Marktes",
+  netto: "deiner Filiale",
+  edeka: "deines Marktes",
+};
+
+/** Chains of the retailer's group whose leaflet is found elsewhere. */
+const ELSEWHERE: Partial<Record<Retailer, string>> = {
+  edeka: "Scheck-in Center und CAP-Märkte bieten ihren Prospekt auf der eigenen Seite an.",
+};
 
 const FAILURES: Record<ImportFailure, string> = {
   "too-large": "Die Datei ist zu groß für einen Prospekt.",
@@ -47,7 +60,7 @@ const FAILURES: Record<ImportFailure, string> = {
   protected: "Das PDF ist mit einem Passwort geschützt.",
   "too-long": "Das PDF hat zu viele Seiten für einen Wochenprospekt.",
   cancelled: "Der Import wurde abgebrochen.",
-  "unknown-leaflet": "Die Datei wurde nicht als Prospekt von REWE oder Netto erkannt.",
+  "unknown-leaflet": "Die Datei wurde nicht als Prospekt von REWE, Netto oder EDEKA erkannt.",
   "no-offers": "In diesem Prospekt wurden keine Angebote gefunden.",
   expired: "Dieser Prospekt ist nicht mehr gültig.",
 };
@@ -285,7 +298,12 @@ export function mountLeafletPanel(root: HTMLElement, options: PanelOptions): Lea
         h(
           "li",
           null,
-          `Lade auf ${SITES[retailer]} den aktuellen Prospekt ${STORES[retailer]} als PDF herunter.`,
+          [
+            `Lade auf ${SITES[retailer]} den aktuellen Prospekt ${STORES[retailer]} als PDF herunter.`,
+            ELSEWHERE[retailer],
+          ]
+            .filter((text) => text !== undefined)
+            .join(" "),
         ),
         h(
           "li",
@@ -304,6 +322,7 @@ export function mountLeafletPanel(root: HTMLElement, options: PanelOptions): Lea
       leaflet.validFrom && leaflet.validTo
         ? `gültig ${formatRange(leaflet.validFrom, leaflet.validTo)}`
         : null,
+      leaflet.chain ?? null,
       leaflet.market ? `Markt ${leaflet.market}` : null,
       `importiert am ${formatDate(leaflet.importedOn)}`,
     ].filter((fact) => fact !== null);

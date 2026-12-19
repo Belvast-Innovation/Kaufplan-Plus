@@ -7,6 +7,7 @@ import type { IsoDate } from "../data";
 import { isBonus } from "../offers";
 import { isPicture } from "./pictures";
 import {
+  chainsOf,
   RETAILERS,
   type LeafletOffer,
   type LeafletResult,
@@ -14,7 +15,11 @@ import {
   type Unparsed,
 } from "./parse";
 
-export const RETAILER_NAMES: Record<Retailer, string> = { rewe: "REWE", netto: "Netto" };
+export const RETAILER_NAMES: Record<Retailer, string> = {
+  rewe: "REWE",
+  netto: "Netto",
+  edeka: "EDEKA",
+};
 
 export interface ImportedLeaflet {
   version: 1;
@@ -23,6 +28,8 @@ export interface ImportedLeaflet {
   importedOn: IsoDate;
   /** The store the file's name names, where it names one (REWE: "840183"). */
   market?: string;
+  /** The chain of the retailer's group whose leaflet this is: "CAP-Markt". */
+  chain?: string;
   /** The days the leaflet's weekly offers apply, from the offers' own dates. */
   validFrom?: IsoDate;
   validTo?: IsoDate;
@@ -66,6 +73,7 @@ export function toLeaflet(
   };
   const market = marketOf(result.retailer, fileName);
   if (market) leaflet.market = market;
+  if (result.chain) leaflet.chain = result.chain;
   if (from) leaflet.validFrom = from;
   if (to) leaflet.validTo = to;
   return leaflet;
@@ -175,6 +183,8 @@ export function parseStored(value: unknown): ImportedLeaflet | undefined {
   if (typeof value.market === "string" && /^\d{4,8}$/.test(value.market)) {
     leaflet.market = value.market;
   }
+  const chain = chainsOf(retailer).find((name) => name === value.chain);
+  if (chain) leaflet.chain = chain;
   if (isDay(value.validFrom)) leaflet.validFrom = value.validFrom;
   if (isDay(value.validTo)) leaflet.validTo = value.validTo;
   return leaflet;

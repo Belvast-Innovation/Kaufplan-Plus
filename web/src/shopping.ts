@@ -86,7 +86,7 @@ const PRICE = /^\d{1,5}\.\d\d$/;
 function storedLeaflet(raw: unknown): LeafletSource | undefined {
   if (!isRecord(raw)) return undefined;
   const { retailer, page } = raw;
-  if (retailer !== "rewe" && retailer !== "netto") return undefined;
+  if (retailer !== "rewe" && retailer !== "netto" && retailer !== "edeka") return undefined;
   if (typeof page !== "number" || !Number.isInteger(page) || page < 1) return undefined;
   const price = (value: unknown) =>
     typeof value === "string" && PRICE.test(value) ? value : undefined;
@@ -532,7 +532,7 @@ export function groupItems(items: readonly ListItem[]): ItemGroup[] {
 /** Whose offer an entry is; null for free-text entries. */
 export type ItemSource = "kaufland" | LeafletSource["retailer"] | null;
 
-const SOURCE_ORDER: readonly ItemSource[] = ["kaufland", "rewe", "netto", null];
+const SOURCE_ORDER: readonly ItemSource[] = ["kaufland", "rewe", "netto", "edeka", null];
 
 export function sourceOf(item: ListItem): ItemSource {
   return item.offer ? (item.offer.leaflet?.retailer ?? "kaufland") : null;

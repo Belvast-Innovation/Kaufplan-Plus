@@ -36,7 +36,7 @@ export interface LeafletPage {
   items: Fragment[];
 }
 
-export const RETAILERS = ["rewe", "netto"] as const;
+export const RETAILERS = ["rewe", "netto", "edeka"] as const;
 export type Retailer = (typeof RETAILERS)[number];
 
 export interface Box {
@@ -109,6 +109,10 @@ export interface Unparsed {
 
 export interface LeafletResult {
   retailer: Retailer;
+  /** The chain of the retailer's group whose leaflet this is, where it has a layout of its own. */
+  chain?: string;
+  /** By how much the pages are larger than printed ones, where they are: see `Profile.scale`. */
+  scale?: number;
   pages: number;
   offers: LeafletOffer[];
   unparsed: Unparsed[];
@@ -141,10 +145,87 @@ interface Profile {
    * other price stands at the foot of its text: one above a text belongs to the offer above.
    */
   heroSize?: number;
-  /** Words that tell the leaflet apart when the fonts do not. */
+  /**
+   * Merchants of the group print these fonts on a few pages of leaflets of their own design:
+   * the leaflet is this profile's only where the fonts set most of its text.
+   */
+  prevailing?: boolean;
+  /**
+   * Words that tell the leaflet apart when the fonts do not. A chain's layout (see `CHAINS`)
+   * needs both: its fonts are not its own.
+   */
   words: RegExp;
+  /** The chain's name, for a layout of a chain of the retailer's group. */
+  chain?: string;
+  /** Names are set larger than this leaflet's other text: text may be this large. */
+  maxText?: number;
+  /** Prices are printed with a comma: "5,99". */
+  priceComma?: boolean;
+  /** A base price printed as a line of its own without brackets: "1 kg = 3,14 €". */
+  bareBase?: RegExp;
   /** Whether a line of a text block belongs to the product's name. */
   isName: (line: Line) => boolean;
+  /**
+   * Where a line holds the name and what follows it ("Riesenorangen aus Spanien,", the name in
+   * bold): whether a piece of a line, by its font, belongs to the name.
+   */
+  namePart?: (font: string) => boolean;
+  /**
+   * The leaflet is made for a phone's screen, with a page many times the size of a printed one:
+   * every measure is divided by this before the offers are looked for.
+   */
+  scale?: number;
+  /** The fonts of the offers' text, where stickers are set in the size of text. */
+  textFont?: RegExp;
+  /**
+   * The lines of a text stand flush left, flush right or centred, depending on where the price
+   * is; without this, every text is flush left.
+   */
+  anyAlignment?: boolean;
+  /** The sticker over the price for app users, where the regular price stands under that one. */
+  appAbove?: RegExp;
+  /**
+   * The sticker says what is saved and stands over regular prices too: only a price with the
+   * regular price right under it is the one for app users.
+   */
+  appStacked?: boolean;
+  /** A text may be a single line: the name and what follows it. */
+  oneLine?: boolean;
+  /**
+   * Stickers that name the day an offer starts ("AB DONNERSTAG") or its only day ("NUR AM" over
+   * "DONNERSTAG"). Set large, the sticker speaks for the whole page.
+   */
+  days?: { from: RegExp; only: RegExp; weekday: RegExp };
+  /** Words of an advert around the name of what it sells: "Da gibt es … für nur". */
+  nameTrim?: RegExp;
+  /** The font's space is narrow: a gap of this share of the text's size parts two words. */
+  wordGap?: number;
+  /** Former prices are set smaller than elsewhere: down to this size. */
+  minOldPrice?: number;
+  /** Text in the name's font that is smaller than this is a sticker, not a name. */
+  stickerSize?: number;
+  /**
+   * A price for several pieces: the `label` over it counts them ("3 STÜCK", "6ER-KARTON"), and
+   * the small price under `each` repeats what one piece then costs.
+   */
+  pack?: { label: RegExp; each: RegExp };
+  /** A sticker over a price that is no offer of the week: what the loyalty scheme sells. */
+  notAnOffer?: RegExp;
+  /**
+   * The footnote that names the regular price of an offer whose tile prints the app price
+   * only: "Preis ohne App: Nutella: 3,99".
+   */
+  appNote?: RegExp;
+  /** Lines of text may be this wide, and names this long, where the defaults are too tight. */
+  maxLine?: number;
+  maxName?: number;
+  /** The leaflet prints no price for holders of the PAYBACK card: "mit" is a word of a name. */
+  noPaybackPrice?: boolean;
+  /**
+   * What the leaflet's template left in the file without showing it: such text, every second
+   * copy of a text on one spot, and a price of zero under another price.
+   */
+  placeholders?: RegExp;
   /** Stickers in the name's font that are not a product. */
   labels: RegExp;
   unit: RegExp;
@@ -184,6 +265,25 @@ const QUANTITY =
  * gesenkt" in a slogan is not one.
  */
 const REGULAR_PAGE = /^(?:Dauerhaft\b|Jede Woche neu entdecken|im Kassenbereich entdecken)/m;
+
+// "160-175 g": ranges with a hyphen too
+const EDEKA_UNIT = new RegExp(`(?<![\\d.-]|\\d,)${QUANTITY.replace("– ?", "[–-] ?")}`, "i");
+
+/** "Gültig KW51 • 14.12.–19.12.2026", "gültig vom 14.12. bis 19.12.2026": the leaflet's week. */
+function week(text: string): Validity | undefined {
+  const m =
+    /gültig (?:KW ?\d+ • |vom )(\d\d?)\.(\d\d?)\.\s*(?:–|bis)\s*(\d\d?)\.(\d\d?)\.(\d{4})/i.exec(
+      text,
+    );
+  if (!m) return undefined;
+  const [, d1 = "", m1 = "", d2 = "", m2 = "", year = ""] = m;
+  const iso = (day: string, month: string, y: string): IsoDate =>
+    `${y}-${month.padStart(2, "0")}-${day.padStart(2, "0")}`;
+  const to = iso(d2, m2, year);
+  const from = iso(d1, m1, year);
+  // A week over New Year starts in the year before.
+  return { from: from > to ? iso(d1, m1, String(Number(year) - 1)) : from, to };
+}
 
 const PROFILES: Record<Retailer, Profile> = {
   rewe: {
@@ -258,6 +358,89 @@ const PROFILES: Record<Retailer, Profile> = {
     },
     validityPerPage: true,
   },
+  edeka: {
+    fonts: /EDEKA(?:Head|Text)/,
+    priceFont: /EDEKAHead/,
+    prevailing: true,
+    words: /\bedeka\.de\b/i,
+    isName: (line) => line.parts.some((part) => part.font.includes("Bold")),
+    namePart: (font) => font.includes("Bold"),
+    scale: 3,
+    textFont: /EDEKAText/,
+    anyAlignment: true,
+    appAbove: /^APP-PREIS$/,
+    noPaybackPrice: true,
+    pack: { label: /^(\d{1,2})(?: STÜCK|ER-KARTON)/, each: /^EINZELPREIS$/ },
+    notAnOffer: /^Mit \d+ Treuepunkten$/,
+    appNote: /Preis ohne App: (.+)$/,
+    maxLine: 340,
+    maxName: 120,
+    placeholders: /^(?:0\.00|-xx%\*?|\(1 kg\/L = xxx\))$/,
+    labels: /^(?:Aktion|Tipp|XXL|Bio|Neu|UVP)$/i,
+    unit: EDEKA_UNIT,
+    validity: week,
+    validityPerPage: false,
+  },
+};
+
+/**
+ * Chains of a retailer's group with a leaflet of their own design. Each is read with a profile
+ * of its own and kept as a leaflet of the retailer.
+ */
+const CHAINS: Partial<Record<Retailer, Profile[]>> = {
+  edeka: [
+    {
+      chain: "Scheck-in Center",
+      fonts: /AmericanTypewriter/,
+      priceFont: /AmericanTypewriter.*BdCnd/,
+      words: /\bscheck-in-center\.de\b/i,
+      isName: (line) => line.parts.some((part) => part.font.endsWith("-Bold")),
+      namePart: (font) => font.endsWith("-Bold"),
+      scale: 3,
+      textFont: /AmericanTypewriter/,
+      anyAlignment: true,
+      // The sticker's own words ("APP-PREIS") are mostly drawn, not set.
+      appAbove: /^(?:APP ?- ?PREIS|\d+[.,](?:\d\d|[–-]) € sparen|(?:MIND\. ?)?-\d+ ?%)$/,
+      appStacked: true,
+      oneLine: true,
+      stickerSize: 7.5,
+      minOldPrice: 4.5,
+      wordGap: 0.05,
+      days: {
+        from: /^AB (MONTAG|DIENSTAG|MITTWOCH|DONNERSTAG|FREITAG|SAMSTAG)$/,
+        only: /^NUR AM$/,
+        weekday: /^(MONTAG|DIENSTAG|MITTWOCH|DONNERSTAG|FREITAG|SAMSTAG)$/,
+      },
+      nameTrim: /^Da gibt es (?:in unserem Backshop )?| für nur$/g,
+      pack: { label: /^(\d{1,2})(?: STÜCK|ER-KARTON)/, each: /^EINZELPREIS$/ },
+      noPaybackPrice: true,
+      maxLine: 340,
+      maxName: 120,
+      appNote: /Preis ohne App: (.+)$/,
+      placeholders: /^(?:Oberzeile|Unterzeile|Grundpreis|UnterzeileGrundpreis)$/,
+      labels: /^(?:Aktion|Tipp|Neu|UVP|(?:MIND\. ?)?-\d+ ?%)$/i,
+      unit: EDEKA_UNIT,
+      validity: week,
+      validityPerPage: false,
+    },
+    {
+      chain: "CAP-Markt",
+      fonts: /Interstate/,
+      priceFont: /Interstate-Bold/,
+      words: /\bcap-markt\.de\b/i,
+      // The stores' addresses are set in bold too, but small.
+      isName: (line) => line.font.includes("Bold") && line.size >= 12,
+      maxText: 14.5,
+      priceComma: true,
+      bareBase: /^1 ?(kg|l|WL|Stück) = (\d+,\d\d(?: ?[–-] ?\d+,\d\d)?) ?€$/i,
+      noPaybackPrice: true,
+      labels: /^(?:Aktion|Tipp|Neu|UVP)$/i,
+      // "500g Packung", "24-56 Stück Packung"
+      unit: new RegExp(`${EDEKA_UNIT.source}(?: (?!oder\\b)\\p{L}+)?`, "iu"),
+      validity: week,
+      validityPerPage: false,
+    },
+  ],
 };
 
 function shift(iso: IsoDate, days: number): IsoDate {
@@ -266,22 +449,57 @@ function shift(iso: IsoDate, days: number): IsoDate {
   return date.toISOString().slice(0, 10);
 }
 
-/** Whose leaflet this is; undefined when it looks like neither. */
+/** The chains of the retailer's group whose leaflets are read too, by name. */
+export function chainsOf(retailer: Retailer): string[] {
+  return (CHAINS[retailer] ?? []).flatMap((profile) => profile.chain ?? []);
+}
+
+/** How much of the leaflet's text each layout of a retailer could have set. */
+function layouts(
+  pages: readonly LeafletPage[],
+  retailer: Retailer,
+): { profile: Profile; count: number }[] {
+  const items = pages.flatMap((page) => page.items);
+  const count = (fonts: RegExp): number => items.filter((item) => fonts.test(item.font)).length;
+  const main = PROFILES[retailer];
+  const own = count(main.fonts);
+  return [
+    { profile: main, count: main.prevailing && own * 2 < items.length ? 0 : own },
+    ...(CHAINS[retailer] ?? []).map((profile) => ({
+      profile,
+      count: items.some((item) => profile.words.test(item.text)) ? count(profile.fonts) : 0,
+    })),
+  ];
+}
+
+/** The layout the leaflet is read with: the retailer's own, or that of one of its chains. */
+function profileOf(pages: readonly LeafletPage[], retailer: Retailer): Profile {
+  const best = layouts(pages, retailer).sort((a, b) => b.count - a.count)[0];
+  return best && best.count > 0 ? best.profile : PROFILES[retailer];
+}
+
+/** Whose leaflet this is; undefined when it looks like none of them. */
 export function detectRetailer(pages: readonly LeafletPage[]): Retailer | undefined {
-  const score = (test: (item: Fragment, profile: Profile) => boolean): Retailer | undefined => {
-    const counts = RETAILERS.map((retailer) => ({
-      retailer,
-      count: pages.reduce(
-        (sum, page) => sum + page.items.filter((i) => test(i, PROFILES[retailer])).length,
-        0,
-      ),
-    })).sort((a, b) => b.count - a.count);
+  const score = (count: (retailer: Retailer) => number): Retailer | undefined => {
+    const counts = RETAILERS.map((retailer) => ({ retailer, count: count(retailer) })).sort(
+      (a, b) => b.count - a.count,
+    );
     const [best, next] = counts;
     return best && best.count > 0 && best.count > (next?.count ?? 0) ? best.retailer : undefined;
   };
-  return (
-    score((item, profile) => profile.fonts.test(item.font)) ??
-    score((item, profile) => profile.words.test(item.text))
+  const byFonts = score((retailer) =>
+    Math.max(...layouts(pages, retailer).map((layout) => layout.count)),
+  );
+  if (byFonts) return byFonts;
+  // A leaflet of another design that prints the retailer's fonts is none of this retailer's.
+  const printed = (fonts: RegExp): boolean =>
+    pages.some((page) => page.items.some((item) => fonts.test(item.font)));
+  if (RETAILERS.some((r) => PROFILES[r].prevailing && printed(PROFILES[r].fonts))) return undefined;
+  return score((retailer) =>
+    pages.reduce(
+      (sum, page) => sum + page.items.filter((i) => PROFILES[retailer].words.test(i.text)).length,
+      0,
+    ),
   );
 }
 
@@ -317,6 +535,8 @@ interface Price {
   app?: string;
   /** The price for holders of the PAYBACK card printed next to this one. */
   payback?: string;
+  /** The price for app users of a tile without a regular price: that one is in a footnote. */
+  appOnly?: boolean;
   /**
    * Leaflets print two prices on the same spot where only one shows (one for each of two
    * versions of the page). Every reading is kept until the base price tells which is right.
@@ -353,6 +573,7 @@ function findPrices(
   items: readonly Fragment[],
   used: Set<Fragment>,
   font: RegExp | undefined,
+  comma = false,
 ): Price[] {
   const prices: Price[] = [];
   const large = items.filter(
@@ -360,9 +581,11 @@ function findPrices(
   );
   for (const euros of large) {
     if (used.has(euros)) continue;
-    if (/^\d{1,3}\.\d\d$/.test(euros.text) && euros.size >= MIN_WHOLE_PRICE_SIZE) {
+    const printed = comma ? /^\d{1,3},\d\d$/ : /^\d{1,3}\.\d\d$/;
+    // Where every price is set in one piece, the size of a price is that of the leaflet's.
+    if (printed.test(euros.text) && (comma || euros.size >= MIN_WHOLE_PRICE_SIZE)) {
       used.add(euros);
-      const whole = { ...euros, right: euros.x + euros.width };
+      const whole = { ...euros, text: euros.text.replace(",", "."), right: euros.x + euros.width };
       if (!isSaving(items, whole)) prices.push(whole);
       continue;
     }
@@ -435,10 +658,15 @@ function findPrices(
 }
 
 /** A former price: a smaller number near the price that is higher than it. */
-function findOldPrices(prices: Price[], items: readonly Fragment[], used: Set<Fragment>): void {
+function findOldPrices(
+  prices: Price[],
+  items: readonly Fragment[],
+  used: Set<Fragment>,
+  minSize = 6,
+): void {
   const candidates = items.flatMap((item) => {
     const m = /^(?:statt |UVP )?(\d{1,3}\.\d\d)$/.exec(item.text);
-    return m?.[1] && !used.has(item) && item.size >= 6 ? [{ item, value: m[1] }] : [];
+    return m?.[1] && !used.has(item) && item.size >= minSize ? [{ item, value: m[1] }] : [];
   });
   const pairs = prices.flatMap((price) =>
     candidates
@@ -482,18 +710,21 @@ function hasSticker(price: Price, items: readonly Fragment[], text: RegExp): boo
 
 const TIER_FROM = /^ab (\d{1,2})$/; // "ab 2" over "Dosen je"
 const TIER_EACH = /^(\p{L}+) je$/u;
-const SINGLE_PRICE = /^Einzelpreis:? ?(\d{1,3}\.\d\d)\b/;
+const SINGLE_PRICE = /^(?:Einzelpreis|Preis bei Einzelkauf):? ?(\d{1,3}[.,]\d\d)\b/;
 
 /**
  * Whether the price applies from a number of pieces on ("ab 2 Dosen je 0.69"): the offer's
  * price is the one for a single piece.
  */
-function isTier(price: Price, items: readonly Fragment[]): boolean {
-  return hasSticker(price, items, TIER_FROM) && hasSticker(price, items, TIER_EACH);
+function isTier(price: Price, items: readonly Fragment[], pack?: RegExp): boolean {
+  return (
+    (hasSticker(price, items, TIER_FROM) && hasSticker(price, items, TIER_EACH)) ||
+    (pack !== undefined && hasSticker(price, items, pack))
+  );
 }
 
 /** What the sticker over a price for several pieces says. */
-function tierOf(price: Price, items: readonly Fragment[]): Tier | undefined {
+function tierOf(price: Price, items: readonly Fragment[], pack?: RegExp): Tier | undefined {
   const over = (text: RegExp): string | undefined =>
     items
       .filter(
@@ -505,6 +736,11 @@ function tierOf(price: Price, items: readonly Fragment[]): Tier | undefined {
       )
       .map((item) => text.exec(item.text)?.[1])
       .find((found) => found !== undefined);
+  // A price for a pack of several: each piece costs its share.
+  const pieces = pack ? Number(over(pack)) : NaN;
+  if (pieces >= 2 && !price.choices) {
+    return { from: pieces, unit: "Stück", price: (Number(price.text) / pieces).toFixed(2) };
+  }
   const from = Number(over(TIER_FROM));
   const unit = over(TIER_EACH);
   if (!(from >= 2) || !unit || price.choices) return undefined;
@@ -545,9 +781,26 @@ function perAmount(price: Price, items: readonly Fragment[]): string | undefined
 function takeSecondPrices(
   prices: Price[],
   items: readonly Fragment[],
+  appAbove?: RegExp,
+  payback = true,
+  stacked = false,
+  pack?: RegExp,
 ): { regular: Price[]; orphans: Price[] } {
-  const isApp = (price: Price): boolean => hasSticker(price, items, APP_LABEL);
+  const reach = stacked ? 1.6 : 2.5;
+  const under = (price: Price, app: Price): boolean =>
+    price !== app &&
+    price.y < app.y &&
+    app.y - price.y < app.size * reach &&
+    Math.abs(price.x - app.x) < app.size;
+  const isApp = (price: Price): boolean =>
+    hasSticker(price, items, APP_LABEL) ||
+    (appAbove !== undefined &&
+      hasSticker(price, items, appAbove) &&
+      // A price for several pieces carries the sticker too, and is none for app users.
+      !(pack !== undefined && hasSticker(price, items, pack)) &&
+      (!stacked || prices.some((other) => under(other, price))));
   const isPayback = (price: Price): boolean =>
+    payback &&
     !isApp(price) &&
     hasSticker(price, items, WITH_PAYBACK) &&
     !hasSticker(price, items, WITHOUT_PAYBACK);
@@ -558,11 +811,14 @@ function takeSecondPrices(
       .filter(
         (price) =>
           price.app === undefined &&
-          price.x < app.x &&
-          app.x - price.right < app.size * 2 &&
-          Math.abs(app.y - price.y) < app.size * 1.5,
+          (appAbove
+            ? // the regular price stands right under the app price
+              under(price, app)
+            : price.x < app.x &&
+              app.x - price.right < app.size * 2 &&
+              Math.abs(app.y - price.y) < app.size * 1.5),
       )
-      .sort((a, b) => b.x - a.x)[0];
+      .sort((a, b) => (appAbove ? b.y - a.y : b.x - a.x))[0];
     if (owner && !app.choices) owner.app = app.text;
     else orphans.push(app);
   }
@@ -629,6 +885,7 @@ function takeFormerPrices(prices: Price[]): Price[] {
 
 const MIN_TEXT_SIZE = 5.5;
 const MAX_LINE_WIDTH = 250; // longer lines are footnotes and legal text
+const ALIGNED = 2; // lines of one text start, end or centre within this of each other
 
 interface Line {
   x: number;
@@ -637,6 +894,8 @@ interface Line {
   size: number;
   font: string;
   text: string;
+  /** The pieces the line was joined from, each with the space before it. */
+  parts: { font: string; text: string }[];
 }
 
 interface Block {
@@ -647,7 +906,7 @@ interface Block {
   lines: Line[];
 }
 
-function toLines(items: readonly Fragment[]): Line[] {
+function toLines(items: readonly Fragment[], wordGap = 0.2): Line[] {
   const lines: Line[] = [];
   const sorted = [...items].sort((a, b) => Math.round(b.y) - Math.round(a.y) || a.x - b.x);
   for (const item of sorted) {
@@ -660,13 +919,65 @@ function toLines(items: readonly Fragment[]): Line[] {
       gap > -1 &&
       gap < item.size * 0.9
     ) {
-      last.text += (gap > item.size * 0.2 ? " " : "") + item.text;
+      const text = (gap > item.size * wordGap ? " " : "") + item.text;
+      last.text += text;
       last.right = item.x + item.width;
+      last.parts.push({ font: item.font, text });
     } else {
-      lines.push({ ...item, right: item.x + item.width });
+      lines.push({
+        ...item,
+        right: item.x + item.width,
+        parts: [{ font: item.font, text: item.text }],
+      });
     }
   }
   return lines;
+}
+
+/**
+ * Blocks of lines that stand flush left, flush right or centred: a line joins the block above
+ * it when it keeps the alignment the block's lines have shown so far.
+ */
+function toAlignedBlocks(lines: readonly Line[]): Block[] {
+  type Alignment = "left" | "right" | "centre";
+  // A reference mark before the first word hangs left of the text's edge.
+  const at = (line: Line, alignment: Alignment): number =>
+    alignment === "left"
+      ? line.x + (HANGING_MARK.test(line.text) ? line.size * 0.25 : 0)
+      : alignment === "right"
+        ? line.right
+        : (line.x + line.right) / 2;
+  const blocks: (Block & { alignments: Alignment[] })[] = [];
+  for (const line of [...lines].sort((a, b) => b.y - a.y || a.x - b.x)) {
+    let joined = false;
+    for (const block of blocks) {
+      const last = block.lines.at(-1);
+      const gap = block.bottom - line.y;
+      if (!last || gap <= 0 || gap > line.size * 1.6) continue;
+      const kept = block.alignments.filter(
+        (alignment) => Math.abs(at(last, alignment) - at(line, alignment)) < ALIGNED,
+      );
+      if (kept.length === 0) continue;
+      block.alignments = kept;
+      block.lines.push(line);
+      block.bottom = line.y;
+      block.x = Math.min(block.x, line.x);
+      block.right = Math.max(block.right, line.right);
+      joined = true;
+      break;
+    }
+    if (!joined) {
+      blocks.push({
+        x: line.x,
+        right: line.right,
+        top: line.y + line.size,
+        bottom: line.y,
+        lines: [line],
+        alignments: ["left", "right", "centre"],
+      });
+    }
+  }
+  return blocks;
 }
 
 function toBlocks(lines: readonly Line[]): Block[] {
@@ -694,6 +1005,9 @@ function toBlocks(lines: readonly Line[]): Block[] {
 
 const BASE_PRICE = /\((?!App)[^()]*\d[^()]*(?:=|\/)[^()]*\)|\([^()]*(?:=|\/)[^()]*\d[^()]*\)/;
 const FOOTNOTE = /^(?:[*¹²³⁴-⁹°]|\d\))/;
+const MARKS = /[¹²³⁴-⁹]/g; // reference marks at a name
+const HANGING_MARK = /^[¹²³⁴-⁹]/;
+const LINK = /^(?:oder|und|auch|mit|ohne|in|&)$/;
 
 /** Lines that end in a hyphen continue in the next: "Puten-" + "brustfilet". */
 function joinLines(lines: readonly string[]): string {
@@ -712,14 +1026,15 @@ function tidy(text: string): string | undefined {
   const clean = text
     .replace(/\s+/g, " ")
     .replace(/^[\s,;]+|[\s,;]+$/g, "")
-    .replace(/ ,/g, ",");
+    .replace(/ ,/g, ",")
+    .replace(/,+/g, ",");
   return clean || undefined;
 }
 
 // --- price check ---
 
 const AMOUNT = /((?:\d+ x )*)(\d+(?:[.,]\d+)?)[ -]?(kg|g|ml|cl|l|Liter)\b/gi;
-const PER = /\(1 (kg|l) = (\d+\.\d\d)\)|\((\d+\.(?:\d\d|-|–)) \/ (kg|l)\)/g;
+const PER = /\(1 (kg|l) = (\d+[.,]\d\d)\)|\((\d+\.(?:\d\d|-|–)) \/ (kg|l)\)/gi;
 const IN_BASE_UNITS: Record<string, [factor: number, of: "kg" | "l"]> = {
   kg: [1, "kg"],
   g: [0.001, "kg"],
@@ -736,8 +1051,11 @@ const IN_BASE_UNITS: Record<string, [factor: number, of: "kg" | "l"]> = {
 export function checkPrice(price: string, text: string): boolean | undefined {
   const bases: { per: "kg" | "l"; value: number }[] = [];
   for (const m of text.matchAll(PER)) {
-    const per = (m[1] ?? m[4]) as "kg" | "l";
-    bases.push({ per, value: Number((m[2] ?? m[3] ?? "").replace(/[-–]/, "00")) });
+    const per = (m[1] ?? m[4] ?? "").toLowerCase() as "kg" | "l";
+    bases.push({
+      per,
+      value: Number((m[2] ?? m[3] ?? "").replace(/[-–]/, "00").replace(",", ".")),
+    });
   }
   // Base prices contain amounts themselves ("1 kg = …"): only the text around them counts.
   let comparable = false;
@@ -1132,19 +1450,74 @@ function bonusOwner(
     )[0]?.offer;
 }
 
+const WEEKDAYS = ["SONNTAG", "MONTAG", "DIENSTAG", "MITTWOCH", "DONNERSTAG", "FREITAG", "SAMSTAG"];
+const DAY_BANNER = 10; // a day sticker of this size speaks for its page
+const DAY_REACH = 100; // how far over its offer's text a day sticker may stand, or beside it
+const DAY_SLACK = 10;
+
+/** The day stickers of a page (see `Profile.days`), each with its day in the leaflet's week. */
+function daySticker(
+  items: readonly Fragment[],
+  days: NonNullable<Profile["days"]>,
+  from: IsoDate,
+  to: IsoDate,
+): { x: number; y: number; day: IsoDate; only: boolean; wide: boolean }[] {
+  const dayOf = (weekday: string): IsoDate | undefined => {
+    for (let day = from; day <= to; day = shift(day, 1)) {
+      if (WEEKDAYS[new Date(`${day}T12:00:00Z`).getUTCDay()] === weekday) return day;
+    }
+    return undefined;
+  };
+  return items.flatMap((item) => {
+    const text = item.text.trim();
+    const starts = days.from.exec(text)?.[1];
+    // "NUR AM" stands over the day.
+    const below = days.only.test(text)
+      ? items.find(
+          (other) =>
+            days.weekday.test(other.text.trim()) &&
+            other.y < item.y &&
+            item.y - other.y <= item.size * 1.6 &&
+            Math.abs(other.x - item.x) <= item.size * 3,
+        )
+      : undefined;
+    const day = dayOf(starts ?? below?.text.trim() ?? "");
+    if (!day) return [];
+    const wide = item.size >= DAY_BANNER;
+    return [{ x: item.x + item.width / 2, y: item.y, day, only: below !== undefined, wide }];
+  });
+}
+
 function pageOffers(
   page: LeafletPage,
   retailer: Retailer,
+  profile: Profile,
   validity: Validity | undefined,
 ): { offers: LeafletOffer[]; unparsed: Unparsed[]; onlineOnly: number } {
-  const profile = PROFILES[retailer];
   const used = new Set<Fragment>();
   const rows = tableRows(page.items, used, profile.labels);
-  const second = takeSecondPrices(findPrices(page.items, used, profile.priceFont), page.items);
+  const second = takeSecondPrices(
+    // The template's prices of zero are no prices.
+    findPrices(page.items, used, profile.priceFont, profile.priceComma).filter(
+      (price) => !profile.placeholders || Number(price.text) > 0 || price.choices !== undefined,
+    ),
+    page.items,
+    profile.appAbove,
+    !profile.noPaybackPrice,
+    profile.appStacked,
+    profile.appStacked ? profile.pack?.label : undefined,
+  );
   const orphans = second.orphans;
   // The prices for several pieces go, with the app prices that belong to them.
-  const single = second.regular.filter((price) => !isTier(price, page.items));
-  const tierPrices = second.regular.filter((price) => isTier(price, page.items));
+  const pack = profile.pack;
+  const listed = second.regular.filter(
+    (price) =>
+      // what one piece of a pack costs, repeated small beside the pack's price
+      !(pack && price.size < ORDINARY_PRICE * 0.75 && hasSticker(price, page.items, pack.each)) &&
+      !(profile.notAnOffer && hasSticker(price, page.items, profile.notAnOffer)),
+  );
+  const single = listed.filter((price) => !isTier(price, page.items, pack?.label));
+  const tierPrices = listed.filter((price) => isTier(price, page.items, pack?.label));
   const tiered = tierPrices.length > 0;
   const prices = takeFormerPrices(single);
   // A tile may print only the second price large and the regular one in the text ("Preis ohne
@@ -1163,11 +1536,13 @@ function pageOffers(
     const regular = note?.m?.[1];
     if (regular && Number(regular) > Number(orphan.text) && !orphan.choices) {
       prices.push({ ...orphan, text: regular, app: orphan.text });
+    } else if (profile.appNote && !orphan.choices) {
+      prices.push({ ...orphan, appOnly: true });
     } else {
       stillOrphans.push(orphan);
     }
   }
-  findOldPrices(prices, page.items, used);
+  findOldPrices(prices, page.items, used, profile.minOldPrice);
 
   let section: string | undefined;
   const body = page.items.filter((item) => {
@@ -1177,17 +1552,64 @@ function pageOffers(
       !heading &&
       !used.has(item) &&
       item.size >= MIN_TEXT_SIZE &&
-      item.size <= MAX_TEXT_SIZE &&
-      item.width <= MAX_LINE_WIDTH &&
-      !FOOTNOTE.test(item.text) &&
+      item.size <= (profile.maxText ?? MAX_TEXT_SIZE) &&
+      item.width <= (profile.maxLine ?? MAX_LINE_WIDTH) &&
+      (profile.textFont ? profile.textFont.test(item.font) : !FOOTNOTE.test(item.text)) &&
+      !(
+        profile.stickerSize !== undefined &&
+        item.size < profile.stickerSize &&
+        profile.namePart?.(item.font) === true
+      ) &&
       item.text !== "UVP"
     );
   });
-  const lines = toLines(body).filter((line) => !profile.labels.test(line.text));
+  const lines = toLines(body, profile.wordGap).filter((line) => !profile.labels.test(line.text));
+  const { bareBase } = profile;
+  if (bareBase) {
+    for (const line of lines) {
+      const m = bareBase.exec(line.text);
+      if (m) line.text = `(1 ${m[1] ?? ""} = ${m[2] ?? ""})`;
+    }
+  }
+  // What of each line of a text is the product's name, and what is not.
+  const split = (block: Block): { name: string; rest: string }[] => {
+    const { namePart } = profile;
+    if (!namePart) {
+      return block.lines.map((line) =>
+        profile.isName(line) ? { name: line.text, rest: "" } : { name: "", rest: line.text },
+      );
+    }
+    const parts = block.lines.flatMap((line, row) => line.parts.map((part) => ({ ...part, row })));
+    const bold = parts.map(
+      // The price of a single piece is set like a name and is none.
+      (part) => namePart(part.font) && !SINGLE_PRICE.test(part.text.trim()),
+    );
+    // "hell oder dunkel": a word that links two pieces of the name belongs to it.
+    const named = parts.map(
+      (part, at) =>
+        bold[at] === true ||
+        (LINK.test(part.text.trim()) && bold[at - 1] === true && bold[at + 1] === true),
+    );
+    return block.lines.map((_, row) => {
+      const of = (wanted: boolean): string =>
+        parts
+          .filter((part, at) => part.row === row && named[at] === wanted)
+          .map((part) => part.text)
+          .join("")
+          .replace(MARKS, "")
+          .trim();
+      return { name: of(true), rest: of(false) };
+    });
+  };
   // A product has a name and at least one more line; a lone line is a sticker or a heading.
-  const blocks = toBlocks(lines).filter(
+  const blocks = (profile.anyAlignment ? toAlignedBlocks(lines) : toBlocks(lines)).filter(
     (block) =>
-      block.lines.length > 1 &&
+      (block.lines.length > 1 ||
+        (profile.oneLine === true &&
+          block.lines.some((line) => {
+            const named = line.parts.filter((part) => profile.namePart?.(part.font));
+            return named.length > 0 && named.length < line.parts.length;
+          }))) &&
       block.lines.some((line) => profile.isName(line) || BASE_PRICE.test(line.text)),
   );
 
@@ -1324,12 +1746,26 @@ function pageOffers(
       const line = block?.lines.find((l) => SINGLE_PRICE.test(l.text));
       const amount = SINGLE_PRICE.exec(line?.text ?? "")?.[1];
       if (!block || !line || !amount) continue;
-      prices.push({ text: amount, x: line.x, y: line.y, right: line.right, size: line.size });
+      prices.push({
+        text: amount.replace(",", "."),
+        x: line.x,
+        y: line.y,
+        right: line.right,
+        size: line.size,
+      });
       pairs.push({ p: prices.length - 1, b });
     }
   }
   const offers: LeafletOffer[] = [];
   const unparsed: Unparsed[] = [];
+  // "Preis ohne App: Nutella: 3,99 (1 kg = 8,87)"
+  const regularPrices = page.items.flatMap((item) => {
+    const note = profile.appNote?.exec(item.text)?.[1] ?? "";
+    return [...note.matchAll(/(\p{L}[^:;]*): (\d{1,3}),(\d\d)/gu)].map((m) => ({
+      product: (m[1] ?? "").trim(),
+      price: `${m[2] ?? ""}.${m[3] ?? ""}`,
+    }));
+  });
   // A trip of the travel agency on a page of the stores is left out like the agency's pages:
   // told by the words of its text, or of what stands near its price.
   let trips = 0;
@@ -1346,14 +1782,35 @@ function pageOffers(
       trips++;
       continue;
     }
-    const name = tidy(joinLines(block.lines.filter(profile.isName).map((line) => line.text)));
-    const details = block.lines.filter((line) => !profile.isName(line)).map((line) => line.text);
+    const texts = split(block);
+    const named = joinLines(texts.map((text) => text.name).filter((text) => text !== ""));
+    const name = tidy(profile.nameTrim ? named.replace(profile.nameTrim, "") : named);
+    const details = texts.map((text) => text.rest).filter((text) => text !== "");
     // Of two prices on one spot, only the base price can tell which one shows.
-    const amount = price.choices
+    let amount = price.choices
       ? price.choices.find((choice) => checkPrice(choice, details.join(" ")) === true)
       : price.text;
+    if (price.appOnly) {
+      // The footnote names the product by a word of its name.
+      const regular = name ? regularPrices.find((note) => name.includes(note.product)) : undefined;
+      amount = regular && Number(regular.price) > Number(price.text) ? regular.price : undefined;
+      if (amount) price.app = price.text;
+    }
+    // A tile whose sticker is drawn, not set: only the footnote tells that its price is the
+    // one for app users.
+    if (profile.appStacked && amount && name && !price.app && !price.choices) {
+      const regular = regularPrices.find((note) => name.includes(note.product));
+      if (regular && Number(regular.price) > Number(amount)) {
+        price.app = amount;
+        price.appOnly = true;
+        amount = regular.price;
+      }
+    }
+    // The base price in such a tile is the one of the app price.
+    const checkable = price.appOnly ? price.text : amount;
     const value = Number(amount);
-    if (!amount || !name || name.length > MAX_NAME || !(value > 0) || value >= MAX_PRICE) {
+    const maxName = profile.maxName ?? MAX_NAME;
+    if (!amount || !name || name.length > maxName || !(value > 0) || value >= MAX_PRICE) {
       const text = block.lines.map((line) => line.text).join(" | ");
       const shown = (price.choices ?? [price.text]).join(" / ");
       unparsed.push({ page: page.page, kind: "price", text: `${shown}: ${text}` });
@@ -1365,15 +1822,14 @@ function pageOffers(
     const checked = per
       ? [per === "kg" ? "1 kg" : per, ...details.filter((line) => BASE_PRICE.test(line))]
       : details;
-    const check = checkPrice(amount, checked.join(" "));
+    const check = checkPrice(checkable ?? amount, checked.join(" "));
     // An offer of several products names a pack size and a base price for each: the first
     // of them is kept as the offer's, the others stay in the description.
     let basePrice: string | undefined;
     let unit: string | undefined;
-    const rest = block.lines
-      .filter((line) => !profile.isName(line))
-      .map((line) => {
-        let text = line.text;
+    const rest = details
+      .map((detail) => {
+        let text = detail;
         const base = BASE_PRICE.exec(text)?.[0];
         if (base && basePrice === undefined) {
           basePrice = base;
@@ -1416,13 +1872,15 @@ function pageOffers(
   const tiles = [...offers];
   // The prices for several pieces stand in a row right of their offer's text and price.
   for (const price of tierPrices) {
-    const tier = tierOf(price, page.items);
+    const tier = tierOf(price, page.items, pack?.label);
+    // A pack's price stands in the row of its offer; the sticker of a tier reaches further.
+    const reach = pack && hasSticker(price, page.items, pack.label) ? 0 : 1;
     const owner = tiles
       .filter(
         (o) =>
           o.box.x < price.x &&
-          o.box.y < price.y + price.size * 2 &&
-          o.box.y + o.box.height > price.y - price.size,
+          o.box.y < price.y + price.size * (1 + reach) &&
+          o.box.y + o.box.height > price.y - price.size * reach,
       )
       .sort((a, b) => b.box.x + b.box.width - (a.box.x + a.box.width))[0];
     if (!tier || !owner || Number(tier.price) >= Number(owner.price)) continue;
@@ -1476,7 +1934,8 @@ function pageOffers(
       return;
     }
     const shown = (price.choices ?? [price.text]).join(" / ");
-    unparsed.push({ page: page.page, kind: "price", text: shown });
+    const kind = price.appOnly ? " (App/PAYBACK)" : "";
+    unparsed.push({ page: page.page, kind: "price", text: shown + kind });
   });
   for (const orphan of stillOrphans) {
     unparsed.push({ page: page.page, kind: "price", text: `${orphan.text} (App/PAYBACK)` });
@@ -1502,6 +1961,28 @@ function pageOffers(
       .sort((a, b) => Number(b.column) - Number(a.column) || a.gap - b.gap)[0];
     if (near) online.add(near.offer);
   }
+  if (profile.days && validity && validity !== "permanent" && validity.to) {
+    for (const sticker of daySticker(page.items, profile.days, validity.from, validity.to)) {
+      const owners = sticker.wide
+        ? offers
+        : offers
+            .map((offer) => {
+              const { box } = offer;
+              const dx = Math.max(box.x - sticker.x, sticker.x - (box.x + box.width), 0);
+              const dy = sticker.y - (box.y + box.height);
+              return { offer, dx, dy };
+            })
+            // the sticker stands over its offer's text
+            .filter(({ dx, dy }) => dy >= -DAY_SLACK && dy <= DAY_REACH && dx <= DAY_REACH)
+            .sort((a, b) => Math.hypot(a.dx, a.dy) - Math.hypot(b.dx, b.dy))
+            .slice(0, 1)
+            .map(({ offer }) => offer);
+      for (const offer of owners) {
+        offer.validFrom = sticker.day;
+        if (sticker.only) offer.validTo = sticker.day;
+      }
+    }
+  }
   if (profile.bonus) {
     for (const sticker of bonusStickers(page.items, profile.bonus)) {
       const owner = bonusOwner(sticker, offers);
@@ -1515,12 +1996,55 @@ function pageOffers(
   };
 }
 
+/** The fragments without what the leaflet's template left behind (see `Profile.placeholders`). */
+function shown(items: readonly Fragment[], placeholders: RegExp | undefined): readonly Fragment[] {
+  if (!placeholders) return items;
+  // The template's numbers are set flush right: they overlap what is shown, on its baseline.
+  const spot = (a: Fragment, b: Fragment, slack: number): boolean =>
+    a.font === b.font &&
+    Math.abs(a.size - b.size) < a.size * 0.02 &&
+    Math.abs(a.y - b.y) < a.size * 0.05 &&
+    Math.abs(a.x - b.x) < a.size * slack;
+  const zero = /^(?:0\.|00)$/;
+  return items.filter(
+    (item, index) =>
+      !placeholders.test(item.text) &&
+      !items.some(
+        (other, at) =>
+          other !== item &&
+          // the second of two copies, the euros without their point under the euros with it,
+          // or the zero under a number
+          (other.text === item.text
+            ? at < index && spot(item, other, 0.05)
+            : (other.text === `${item.text}.` && spot(item, other, 0.05)) ||
+              (zero.test(item.text) &&
+                `${other.text}.` !== item.text &&
+                /^\d{1,3}\.?$/.test(other.text) &&
+                spot(item, other, 0.25))),
+      ),
+  );
+}
+
 /**
  * Every offer of the leaflet. An offer printed on several pages (front page and inside) is
  * returned once, from the first page that has it.
  */
-export function parseLeaflet(pages: readonly LeafletPage[], retailer: Retailer): LeafletResult {
-  const profile = PROFILES[retailer];
+export function parseLeaflet(sheets: readonly LeafletPage[], retailer: Retailer): LeafletResult {
+  const profile = profileOf(sheets, retailer);
+  const scale = profile.scale ?? 1;
+  const pages =
+    scale === 1 && !profile.placeholders
+      ? sheets
+      : sheets.map((sheet) => ({
+          page: sheet.page,
+          items: shown(sheet.items, profile.placeholders).map((item) => ({
+            ...item,
+            x: item.x / scale,
+            y: item.y / scale,
+            size: item.size / scale,
+            width: item.width / scale,
+          })),
+        }));
   // Headers are set large; dates in small print belong to coupons and competitions.
   const headerOf = (page: LeafletPage): string =>
     page.items
@@ -1557,11 +2081,18 @@ export function parseLeaflet(pages: readonly LeafletPage[], retailer: Retailer):
       regularPages.push(page.page);
       continue;
     }
-    const found = pageOffers(page, retailer, validity);
+    const found = pageOffers(page, retailer, profile, validity);
     for (const offer of found.offers) {
       const key = [offer.name, offer.unit ?? "", offer.price].join("|").toLowerCase();
       if (seen.has(key)) continue;
       seen.add(key);
+      const { box } = offer;
+      offer.box = {
+        x: box.x * scale,
+        y: box.y * scale,
+        width: box.width * scale,
+        height: box.height * scale,
+      };
       offers.push(offer);
     }
     unparsed.push(...found.unparsed);
@@ -1569,6 +2100,8 @@ export function parseLeaflet(pages: readonly LeafletPage[], retailer: Retailer):
   }
   return {
     retailer,
+    ...(profile.chain !== undefined && { chain: profile.chain }),
+    ...(scale !== 1 && { scale }),
     pages: pages.length,
     offers,
     unparsed,

@@ -58,7 +58,7 @@ export const importLeaflet: ImportFile = async (file, today, options = {}) => {
     // The pictures come last: an import that fails before does not wait for them.
     const { onPictures, signal } = options;
     await opened.identify(lookalikes(opened.images), { ...(signal && { signal }) });
-    const drawn = await opened.draw(choosePictures(opened.images, leaflet.offers), {
+    const drawn = await opened.draw(choosePictures(opened.images, leaflet.offers, result.scale), {
       ...(onPictures && { onProgress: onPictures }),
       ...(signal && { signal }),
     });
