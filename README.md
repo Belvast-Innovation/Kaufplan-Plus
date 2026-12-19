@@ -61,7 +61,7 @@ also shows such a leaflet at neighbouring stores it does not apply to.
    concurrency: every store's page once a day, the offer overviews on Sunday and Thursday.
 2. The results are written as JSON to the `data` branch (see the formats below). Each new Extra
    PDF is downloaded once to read which store(s) it names.
-3. A static frontend (GitHub Pages) loads that JSON and does everything else in the browser:
+3. A static frontend loads that JSON and does everything else in the browser:
    distance from the PLZ, filters, the shopping list and its PDF. There is no backend, no
    database, no tracking and no cookies; the shopping list stays in the browser's local storage.
 4. A leaflet you import is read by the same frontend with PDF.js: offers from the text of the
@@ -71,13 +71,13 @@ also shows such a leaflet at neighbouring stores it does not apply to.
 
 ## Repository layout
 
-| Path                 | What it is                                                                       |
-| -------------------- | -------------------------------------------------------------------------------- |
-| `scraper/`           | Python package: scans stores, leaflets and offers; writes the JSON files         |
-| `scripts/`           | Offline tools, e.g. `build_plz.py` (GeoNames postal codes to `plz.json`)         |
-| `web/`               | Vite + TypeScript frontend without a framework, Leaflet map, German UI           |
-| `.github/workflows/` | `ci.yml`, `scrape-and-deploy.yml`, `release.yml`                                 |
-| branch `data`        | Scraper output, written only by the scheduled workflow; never merged with `main` |
+| Path                 | What it is                                                                         |
+| -------------------- | ---------------------------------------------------------------------------------- |
+| `scraper/`           | Python package: scans stores, leaflets and offers; writes the JSON files           |
+| `scripts/`           | Offline tools, e.g. `build_plz.py` (GeoNames postal codes to `plz.json`)           |
+| `web/`               | Vite + TypeScript frontend without a framework, Leaflet map, German UI             |
+| `.github/workflows/` | `ci.yml`, `deploy.yml`, `release.yml`                                              |
+| branch `data`        | Left over from the fork and unused: the site is built with Kaufland Extra Finder's |
 
 ## Development
 
@@ -522,8 +522,8 @@ KEF_EXTRA_JSON=fixtures/extra.json npm run build && npm run preview
   `on*` attributes and non-http(s) URLs; ESLint forbids `innerHTML` & co. Leaflet tooltips get DOM
   nodes, not strings. A CSP meta tag (production build) allows only same-origin resources plus OSM
   tiles and images from `kaufland.media.schwarz`.
-- `impressum.html` and `datenschutz.html` (German) describe the actual data flows: GitHub Pages
-  hosting, OSM tiles, product thumbnails from Kaufland, local-only geolocation, the PLZ in the URL,
+- `impressum.html` and `datenschutz.html` (German) describe the actual data flows: the
+  hosting at Cloudflare, OSM tiles, product thumbnails from Kaufland, local-only geolocation, the PLZ in the URL,
   GitHub Sponsors as a plain link.
   Update them when a new external service or request is added.
 - External links open in a new tab with `rel="noopener noreferrer"` (except `mailto:`).
@@ -535,12 +535,11 @@ KEF_EXTRA_JSON=fixtures/extra.json npm run build && npm run preview
 
 ## CI/CD (`.github/workflows/`)
 
-| Workflow                | Trigger                          | What it does                                                                                                                                                               |
-| ----------------------- | -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ci.yml`                | pull requests, push to `main`    | Scraper and scripts (ruff, mypy, pytest) and web (lint, typecheck, format, tests, build with the fixture). The job `ci` sums them up and is the required check for `main`. |
-| `deploy.yml`            | push to `main`, schedule, manual | Builds the site with the Kaufland data of the `data` branch of Kaufland Extra Finder and uploads it to Cloudflare (see below).                                             |
-| `scrape-and-deploy.yml` | disabled                         | Taken over from Kaufland Extra Finder and kept unchanged; it is disabled in this repository, which does not scrape (see below).                                            |
-| `release.yml`           | GitHub Release published, manual | Checks that the release tag matches the versions of web and scraper, then starts `deploy.yml` so the footer shows the release date.                                        |
+| Workflow      | Trigger                          | What it does                                                                                                                                                               |
+| ------------- | -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ci.yml`      | pull requests, push to `main`    | Scraper and scripts (ruff, mypy, pytest) and web (lint, typecheck, format, tests, build with the fixture). The job `ci` sums them up and is the required check for `main`. |
+| `deploy.yml`  | push to `main`, schedule, manual | Builds the site with the Kaufland data of the `data` branch of Kaufland Extra Finder and uploads it to Cloudflare (see below).                                             |
+| `release.yml` | GitHub Release published, manual | Checks that the release tag matches the versions of web and scraper, then starts `deploy.yml` so the footer shows the release date.                                        |
 
 **Deployment.** The test version is a Cloudflare Worker that only serves the files of `web/dist`;
 its configuration is `deploy/cloudflare.config.ts`, and `deploy/` pins the Cloudflare CLI (`cf`)
@@ -552,43 +551,14 @@ answers without asking for a sign-in. It needs the secrets `CLOUDFLARE_API_TOKEN
 This repository does not scrape: two projects scanning every Kaufland store each day would double
 the requests for the same data. `deploy.yml` reads the `data` branch of Kaufland Extra Finder
 instead and runs twice a day, after that project's daily scan. If the format of that data changes,
-the build fails and the site stays as it was until the change is taken over here. The rest of this
-section describes `scrape-and-deploy.yml` as it runs in Kaufland Extra Finder.
-
-**Schedule.** Once a day, as soon as possible after 03:30 Berlin time. Since 12.10.2026 Kaufland's
-offer week runs Monday to Saturday (before: Thursday to Wednesday), so no Extra leaflet is valid on
-Sundays, and new leaflets go online shortly before the week starts. GitHub starts scheduled runs
-late (6–7 hours in October and November 2026), so the workflow has cron entries every two hours
-from 19:30 to 07:30 UTC; a gate job lets the first run after 03:30 Berlin time scrape and skips
-the others once the `data` branch has a scan from today. If a scrape fails, the next entry tries
-again; a failed push to `data` is retried twice.
-The Sunday and Thursday runs also scan the offer overviews (`--offers`, about 330 MB more and a
-few minutes): from Sunday the overview lists the coming week, including the Thursday–Saturday and
-weekend offers, so the data is there before the week starts on Monday; Thursday's run picks up
-late changes. Manual runs scan them unless `-f offers=false`.
-
-**Data.** The scrape job reads the previous `extra.json`, `pdf_checks.json` and `history.csv` from
-the `data` branch, so only new PDFs are downloaded. If the sanity check fails (exit code 2), the
-job fails, nothing is committed and the site keeps the previous data. The report appears on the
-run's summary page. Without `extra.json` on the `data` branch, deploy is skipped with a notice.
-
-Run a scrape and deploy by hand:
-
-```sh
-gh workflow run scrape-and-deploy.yml                # scrape and deploy
-gh workflow run scrape-and-deploy.yml -f mode=deploy # only rebuild and deploy
-gh run watch
-```
-
-**60-day limit.** GitHub disables scheduled workflows in public repositories after 60 days without
-repository activity and sends an e-mail beforehand. To re-enable: Actions → "Scrape and deploy" →
-"Enable workflow", or `gh workflow enable scrape-and-deploy.yml`.
+the build fails and the site stays as it was until the change is taken over here. The workflow that
+scans the stores and publishes to GitHub Pages lives in Kaufland Extra Finder only; this repository
+has neither that workflow nor a Pages site.
 
 **Supply chain.** Only GitHub-owned actions, pinned to full commit SHAs (the repository requires
 SHA pinning). uv is installed with `pip --require-hashes` from `.github/uv/requirements.txt`.
 Dependabot updates actions, uv, the scraper's and the web's dependencies weekly. Every job gets
-the minimal `permissions`: only the scrape job may push (to `data`), only the deploy job may
-deploy to Pages.
+the minimal `permissions`.
 
 ## Releasing
 
@@ -600,11 +570,11 @@ release shows its build time instead ("Build: …").
 1. Open a pull request that sets the same `version` in `web/package.json` and
    `scraper/pyproject.toml`, and merge it.
 2. Publish a GitHub Release with the tag `v<version>` on `main`, named
-   "Kaufland Extra Finder <version>", with notes (what changed, known limitations). Create the
+   "Kaufplan Plus <version>", with notes (what changed, known limitations). Create the
    tag on GitHub (web UI or `gh release create v<version> --target main`), not locally.
 3. Publishing runs `release.yml`: it fails if the tag does not match both versions, otherwise it
-   starts a deploy-only run of `scrape-and-deploy.yml` on `main` (the Pages environment only
-   deploys from `main`), and the footer switches to "Released: <date>". It can also be run by
+   starts `deploy.yml` on `main` (the deployment environment only deploys from `main`), and the
+   footer switches to "Released: <date>". It can also be run by
    hand for an existing tag.
 
 ## Data & attribution
