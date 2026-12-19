@@ -191,6 +191,13 @@ interface Profile {
   appStacked?: boolean;
   /** A text may be a single line: the name and what follows it. */
   oneLine?: boolean;
+  /**
+   * Stickers that name the day an offer starts ("AB DONNERSTAG") or its only day ("NUR AM" over
+   * "DONNERSTAG"). Set large, the sticker speaks for the whole page.
+   */
+  days?: { from: RegExp; only: RegExp; weekday: RegExp };
+  /** Words of an advert around the name of what it sells: "Da gibt es … für nur". */
+  nameTrim?: RegExp;
   /** The font's space is narrow: a gap of this share of the text's size parts two words. */
   wordGap?: number;
   /** Former prices are set smaller than elsewhere: down to this size. */
@@ -398,7 +405,13 @@ const CHAINS: Partial<Record<Retailer, Profile[]>> = {
       oneLine: true,
       stickerSize: 7.5,
       minOldPrice: 4.5,
-      wordGap: 0.12,
+      wordGap: 0.05,
+      days: {
+        from: /^AB (MONTAG|DIENSTAG|MITTWOCH|DONNERSTAG|FREITAG|SAMSTAG)$/,
+        only: /^NUR AM$/,
+        weekday: /^(MONTAG|DIENSTAG|MITTWOCH|DONNERSTAG|FREITAG|SAMSTAG)$/,
+      },
+      nameTrim: /^Da gibt es (?:in unserem Backshop )?| für nur$/g,
       pack: { label: /^(\d{1,2})(?: STÜCK|ER-KARTON)/, each: /^EINZELPREIS$/ },
       noPaybackPrice: true,
       maxLine: 340,
@@ -1437,6 +1450,44 @@ function bonusOwner(
     )[0]?.offer;
 }
 
+const WEEKDAYS = ["SONNTAG", "MONTAG", "DIENSTAG", "MITTWOCH", "DONNERSTAG", "FREITAG", "SAMSTAG"];
+const DAY_BANNER = 10; // a day sticker of this size speaks for its page
+const DAY_REACH = 100; // how far over its offer's text a day sticker may stand, or beside it
+const DAY_SLACK = 10;
+
+/** The day stickers of a page (see `Profile.days`), each with its day in the leaflet's week. */
+function daySticker(
+  items: readonly Fragment[],
+  days: NonNullable<Profile["days"]>,
+  from: IsoDate,
+  to: IsoDate,
+): { x: number; y: number; day: IsoDate; only: boolean; wide: boolean }[] {
+  const dayOf = (weekday: string): IsoDate | undefined => {
+    for (let day = from; day <= to; day = shift(day, 1)) {
+      if (WEEKDAYS[new Date(`${day}T12:00:00Z`).getUTCDay()] === weekday) return day;
+    }
+    return undefined;
+  };
+  return items.flatMap((item) => {
+    const text = item.text.trim();
+    const starts = days.from.exec(text)?.[1];
+    // "NUR AM" stands over the day.
+    const below = days.only.test(text)
+      ? items.find(
+          (other) =>
+            days.weekday.test(other.text.trim()) &&
+            other.y < item.y &&
+            item.y - other.y <= item.size * 1.6 &&
+            Math.abs(other.x - item.x) <= item.size * 3,
+        )
+      : undefined;
+    const day = dayOf(starts ?? below?.text.trim() ?? "");
+    if (!day) return [];
+    const wide = item.size >= DAY_BANNER;
+    return [{ x: item.x + item.width / 2, y: item.y, day, only: below !== undefined, wide }];
+  });
+}
+
 function pageOffers(
   page: LeafletPage,
   retailer: Retailer,
@@ -1732,7 +1783,8 @@ function pageOffers(
       continue;
     }
     const texts = split(block);
-    const name = tidy(joinLines(texts.map((text) => text.name).filter((text) => text !== "")));
+    const named = joinLines(texts.map((text) => text.name).filter((text) => text !== ""));
+    const name = tidy(profile.nameTrim ? named.replace(profile.nameTrim, "") : named);
     const details = texts.map((text) => text.rest).filter((text) => text !== "");
     // Of two prices on one spot, only the base price can tell which one shows.
     let amount = price.choices
@@ -1908,6 +1960,28 @@ function pageOffers(
       .filter(({ gap }) => gap <= ONLINE_REACH)
       .sort((a, b) => Number(b.column) - Number(a.column) || a.gap - b.gap)[0];
     if (near) online.add(near.offer);
+  }
+  if (profile.days && validity && validity !== "permanent" && validity.to) {
+    for (const sticker of daySticker(page.items, profile.days, validity.from, validity.to)) {
+      const owners = sticker.wide
+        ? offers
+        : offers
+            .map((offer) => {
+              const { box } = offer;
+              const dx = Math.max(box.x - sticker.x, sticker.x - (box.x + box.width), 0);
+              const dy = sticker.y - (box.y + box.height);
+              return { offer, dx, dy };
+            })
+            // the sticker stands over its offer's text
+            .filter(({ dx, dy }) => dy >= -DAY_SLACK && dy <= DAY_REACH && dx <= DAY_REACH)
+            .sort((a, b) => Math.hypot(a.dx, a.dy) - Math.hypot(b.dx, b.dy))
+            .slice(0, 1)
+            .map(({ offer }) => offer);
+      for (const offer of owners) {
+        offer.validFrom = sticker.day;
+        if (sticker.only) offer.validTo = sticker.day;
+      }
+    }
   }
   if (profile.bonus) {
     for (const sticker of bonusStickers(page.items, profile.bonus)) {

@@ -1991,6 +1991,46 @@ describe("a leaflet of the Scheck-in Center", () => {
     });
   });
 
+  it("reads from a sticker the day an offer starts, and its only day", () => {
+    const salad: [boolean, string][][] = [[[true, "Feldsalat"]], [[false, "Klasse I, 150 g"]]];
+    const { offers } = read([
+      ...scheckTile(370, 1300, roast, "3.99"),
+      frag(250, 1440, 17.1, S_BOLD, "AB DONNERSTAG"),
+      frag(268, 1420, 17.1, S_BOLD, "ERHÄLTLICH"),
+      ...scheckTile(370, 700, salad, "0.99"),
+      frag(77, 870, 15.8, S_BOLD, "NUR AM"),
+      frag(54, 854, 15.8, S_BOLD, "DONNERSTAG"),
+      ...scheckTile(900, 100, [[[true, "Landbrot"]], [[false, "750 g"]]], "2.49"),
+    ]);
+    const days = (name: string) => {
+      const found = offers.find((offer) => offer.name === name);
+      return [found?.validFrom, found?.validTo];
+    };
+    expect(days("Winzerbraten")).toEqual(["2026-12-17", "2026-12-19"]);
+    expect(days("Feldsalat")).toEqual(["2026-12-17", "2026-12-17"]);
+    expect(days("Landbrot")).toEqual(["2026-12-14", "2026-12-19"]);
+  });
+
+  it("takes a day sticker in large type for the whole page", () => {
+    const { offers } = read([
+      frag(113, 1598, 36.4, S_BOLD, "AB DONNERSTAG"),
+      ...scheckTile(370, 700, roast, "3.99"),
+      ...scheckTile(900, 100, [[[true, "Landbrot"]], [[false, "750 g"]]], "2.49"),
+    ]);
+    expect(offers.map((offer) => offer.validFrom)).toEqual(["2026-12-17", "2026-12-17"]);
+  });
+
+  it("drops the words of an advert around the name", () => {
+    const rolls: [boolean, string][][] = [
+      [[true, "Da gibt es in unserem"]],
+      [[true, "Backshop knusprige"]],
+      [[true, "Hörnchen für nur"]],
+      [[false, "Stück"]],
+    ];
+    const { offers } = read(scheckTile(370, 700, rolls, "0.29"));
+    expect(offers[0]?.name).toBe("knusprige Hörnchen");
+  });
+
   it("leaves out what the template left behind", () => {
     const { offers, unparsed } = read([
       ...scheckTile(370, 700, roast, "3.99"),

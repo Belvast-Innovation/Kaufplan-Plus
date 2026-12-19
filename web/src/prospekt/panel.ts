@@ -49,6 +49,11 @@ const STORES: Record<Retailer, string> = {
   edeka: "deines Marktes",
 };
 
+/** Chains of the retailer's group whose leaflet is found elsewhere. */
+const ELSEWHERE: Partial<Record<Retailer, string>> = {
+  edeka: "Scheck-in Center und CAP-Märkte bieten ihren Prospekt auf der eigenen Seite an.",
+};
+
 const FAILURES: Record<ImportFailure, string> = {
   "too-large": "Die Datei ist zu groß für einen Prospekt.",
   "not-a-pdf": "Die Datei ist kein PDF oder ist beschädigt.",
@@ -293,7 +298,12 @@ export function mountLeafletPanel(root: HTMLElement, options: PanelOptions): Lea
         h(
           "li",
           null,
-          `Lade auf ${SITES[retailer]} den aktuellen Prospekt ${STORES[retailer]} als PDF herunter.`,
+          [
+            `Lade auf ${SITES[retailer]} den aktuellen Prospekt ${STORES[retailer]} als PDF herunter.`,
+            ELSEWHERE[retailer],
+          ]
+            .filter((text) => text !== undefined)
+            .join(" "),
         ),
         h(
           "li",

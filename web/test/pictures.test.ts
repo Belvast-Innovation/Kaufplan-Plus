@@ -324,6 +324,99 @@ describe("choosePictures", () => {
   });
 });
 
+describe("products side by side", () => {
+  /** A small image at an angle. */
+  const star = (x: number, y: number): PlacedImage => ({
+    ...image(x, y, x + 30, y + 30),
+    matrix: [21, 21, 21, -21, x, y + 30],
+  });
+
+  it("gives an offer with a decoration on its text the product two offers stand at", () => {
+    // The bottle stands between the two texts, a little nearer to the right one.
+    const offers = [offer("Quux Wermut", 100, 100, 60, 150), offer("Xyzzy Gin", 270, 100, 80, 150)];
+    const own = image(30, 100, 90, 290);
+    const bottle = image(190, 100, 255, 290);
+    const [, gin] = choosePictures([page([own, bottle, star(330, 85)])], offers);
+    expect(gin).toMatchObject({ offer: 1, x0: 190, x1: 255 });
+  });
+
+  it("keeps a product shown twice, the outer one nearer to the text of the offer above", () => {
+    // The outer bottle stands under the text of the offer above and is nearest to that.
+    const offers = [
+      offer("Quux Olivenöl", 20, 360, 150, 60),
+      offer("Xyzzy Olivenöl", 122, 185, 52, 93),
+    ];
+    const above = image(36, 430, 122, 629);
+    const outer = image(29, 185, 61, 325, { object: "bottle", pixelWidth: 200, pixelHeight: 876 });
+    const inner = image(74, 185, 106, 325, { object: "bottle", pixelWidth: 200, pixelHeight: 876 });
+    const pictures = choosePictures([page([above, outer, inner])], offers);
+    // Drawn at two offers, the image would pass for a seal and be nobody's.
+    expect(pictures.find((picture) => picture.offer === 1)).toMatchObject({ x0: 74, x1: 106 });
+    expect(pictures.find((picture) => picture.offer === 0)).toMatchObject({ x0: 36, x1: 122 });
+  });
+
+  it("does not join one image that two offers side by side both show", () => {
+    const offers = [offer("Quux Kiwi", 50, 100, 60, 40), offer("Xyzzy Kiwi", 150, 100, 60, 40)];
+    const kiwi = { object: "kiwi", pixelWidth: 120, pixelHeight: 160 };
+    const pictures = choosePictures(
+      [page([image(50, 145, 110, 225, kiwi), image(150, 145, 210, 225, kiwi)])],
+      offers,
+    );
+    expect(pictures).toEqual([]);
+  });
+
+  it("leaves the first of a pair to the offer of the second, where its neighbour has its own", () => {
+    // Text, two bottles, text, two bottles: the third bottle is as near to the first text.
+    const offers = [offer("Quux Öl", 122, 185, 52, 93), offer("Xyzzy Öl", 273, 185, 75, 140)];
+    const own = image(74, 185, 106, 325);
+    const first = image(191, 185, 232, 326);
+    const second = image(235, 184, 271, 324);
+    const pictures = choosePictures([page([own, first, second])], offers);
+    expect(pictures.find((picture) => picture.offer === 0)).toMatchObject({ x0: 74, x1: 106 });
+    expect(pictures.find((picture) => picture.offer === 1)?.x1).toBe(271);
+  });
+
+  it("gives an offer left without a picture what is nearer to it than to its holder", () => {
+    // Two of one bottle: the left one is nearest to the text on the left, which has its own.
+    const offers = [
+      offer("Quux Avocadoöl", 122, 33, 52, 72),
+      offer("Xyzzy Walnussöl", 297, 33, 51, 72),
+    ];
+    const own = image(77, 33, 106, 173);
+    const twin = { object: "walnut", pixelWidth: 229, pixelHeight: 879 };
+    const left = image(193, 33, 230, 173, twin);
+    const right = image(234, 33, 271, 173, twin);
+    const pictures = choosePictures([page([own, left, right])], offers);
+    expect(pictures.find((picture) => picture.offer === 0)).toMatchObject({ x0: 77, x1: 106 });
+    expect(pictures.find((picture) => picture.offer === 1)).toMatchObject({ x1: 271 });
+  });
+
+  it("takes the product before a seal that lies within the offer's text", () => {
+    const offers = [offer("Quux Möhren", 446, 36, 160, 63), offer("Xyzzy Saft", 50, 600)];
+    const carrots = image(476, 106, 571, 269);
+    const seal = image(564, 62, 609, 92);
+    const [picture] = choosePictures([page([carrots, seal])], offers);
+    expect(picture).toMatchObject({ offer: 0, x0: 476, y1: 269 });
+    expect(picture?.images).toHaveLength(1);
+  });
+
+  it("takes the photograph a text is set on before an image under the text", () => {
+    const offers = [offer("Quux Grill", 26, 438, 318, 45), offer("Xyzzy Saft", 400, 100)];
+    const photograph = image(0, 432, 590, 670);
+    const below = image(203, 359, 348, 426);
+    const [picture] = choosePictures([page([photograph, below])], offers);
+    expect(picture).toMatchObject({ offer: 0, y0: 432, y1: 670 });
+  });
+
+  it("keeps the product laid on the photograph under the text", () => {
+    const offers = [offer("Quux Hackfleisch", 400, 300, 150, 45), offer("Xyzzy Saft", 50, 600)];
+    const photograph = image(0, 100, 590, 420);
+    const product = image(410, 190, 560, 295);
+    const [picture] = choosePictures([page([photograph, product])], offers);
+    expect(picture).toMatchObject({ offer: 0, x0: 410, y1: 295 });
+  });
+});
+
 describe("pictures off the usual place", () => {
   it("takes a slim product standing upright, but no slim seal", () => {
     const offers = [offer("Quux Stehleuchte", 170, 50, 140, 45), offer("Xyzzy Saft", 450, 600)];

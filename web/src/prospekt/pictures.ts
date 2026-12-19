@@ -87,6 +87,10 @@ const BACKDROP = 0.15; // … of which it is at least this large: smaller, it is
 const LYING_ON = 0.5; // so much of one image lies on the other
 const TURN = 0.1; // the sine of an angle a layout program does not set by accident
 const MAX_OTHERS = 3;
+const ORNAMENT = 40; // decorations strewn over the page are smaller than this
+const TWIN = 2; // the outer of two of one product stands this much further from the text
+const PAIR_REACH = 1.5; // the outer of a pair may stand this much further from its text
+const NEXT = 5; // two products of one offer stand this close side by side
 const PACK = 10; // … and the bottles of a crate, drawn from one image, this close
 
 /** Gap between an image and an offer's text; 0 where they overlap. */
@@ -116,6 +120,15 @@ const area = (image: PlacedImage): number => (image.x1 - image.x0) * (image.y1 -
 
 function touching(a: PlacedImage, b: PlacedImage, by = TOUCH): boolean {
   return a.x0 <= b.x1 + by && b.x0 <= a.x1 + by && a.y0 <= b.y1 + by && b.y0 <= a.y1 + by;
+}
+
+/** Side by side at one height, with less than two thirds of their width between them. */
+function paired(a: PlacedImage, b: PlacedImage): boolean {
+  const width = Math.min(a.x1 - a.x0, b.x1 - b.x0);
+  const between = Math.max(a.x0 - b.x1, b.x0 - a.x1);
+  return (
+    Math.abs(a.y0 - b.y0) <= NEXT && Math.abs(a.y1 - b.y1) <= NEXT && between <= (width * 2) / 3
+  );
 }
 
 const sizeKey = (image: PlacedImage): string =>
@@ -164,6 +177,8 @@ interface Near {
   gap: number;
   /** Wholly to the left or right of the offer's text. */
   beside: boolean;
+  /** Lies within the offer's text and price: a seal or a logo set beside the words. */
+  sealed: boolean;
 }
 
 interface Candidate {
@@ -195,6 +210,11 @@ function turned(image: PlacedImage): boolean {
   const straight = Math.hypot(a, d);
   const across = Math.hypot(b, c);
   return Math.min(straight, across) > Math.max(straight, across) * TURN;
+}
+
+/** Small and at an angle: a star or a snowflake rather than a product. */
+function ornament(image: PlacedImage): boolean {
+  return turned(image) && Math.max(image.x1 - image.x0, image.y1 - image.y0) < ORNAMENT;
 }
 
 /**
@@ -439,7 +459,21 @@ function choose(
       for (let grew = true; grew;) {
         grew = false;
         for (const other of [...left]) {
-          if (!pack.some((member) => touching(member.image, other.image, PACK))) continue;
+          // Two of one product stand a little apart, the outer one too far from the text to
+          // be anybody's on its own; two offers side by side may show the same image.
+          const reach = (candidate: Candidate): number =>
+            candidate.far ? Infinity : (candidate.claims[0]?.gap ?? Infinity);
+          const joins = (member: Candidate): boolean => {
+            if (touching(member.image, other.image, PACK)) return true;
+            const [nearer, further] = [reach(member), reach(other)].sort((a, b) => a - b);
+            return (
+              paired(member.image, other.image) &&
+              nearer !== undefined &&
+              further !== undefined &&
+              further >= nearer * TWIN
+            );
+          };
+          if (!pack.some(joins)) continue;
           pack.push(...left.splice(left.indexOf(other), 1));
           grew = true;
         }
@@ -472,12 +506,49 @@ function choose(
       }
     }
   }
+  // Two products of one offer stand side by side, and the first of them nearer to the text of
+  // the offer before: where that offer has a picture apart from it, the pair stays together.
+  const sole = (candidate: Candidate): Fit | undefined =>
+    candidate.claims.length === 1 ? candidate.claims[0] : undefined;
+  for (const candidate of candidates) {
+    const own = sole(candidate);
+    if (!own || turned(candidate.image)) continue;
+    const partner = candidates.find((other) => {
+      const theirs = sole(other);
+      return (
+        other.page === candidate.page &&
+        theirs !== undefined &&
+        theirs.family !== own.family &&
+        // … which stands about as near to its text as this one to its own, or nearer
+        theirs.gap <= own.gap * PAIR_REACH &&
+        other.key !== candidate.key &&
+        !turned(other.image) &&
+        touching(candidate.image, other.image, NEXT) &&
+        paired(candidate.image, other.image) &&
+        sized(candidate.image, other.image)
+      );
+    });
+    const theirs = partner && sole(partner);
+    const fit = theirs && candidate.fits.find((f) => f.family === theirs.family);
+    const apart = candidates.some(
+      (other) =>
+        other !== candidate &&
+        other.page === candidate.page &&
+        sole(other)?.family === own.family &&
+        (sole(other)?.gap ?? Infinity) <= own.gap &&
+        !turned(other.image) &&
+        !touching(candidate.image, other.image, NEXT),
+    );
+    if (fit && apart && fit.gap <= REACH * PAIR_REACH) candidate.claims = [fit];
+  }
   // Between two offers, the image is the picture of the one that has none yet.
   const served = new Set<Family>();
   const open = candidates.filter((candidate) => !furniture(candidate.key));
   for (const candidate of open) {
     const [only] = candidate.claims;
-    if (candidate.claims.length === 1 && only) served.add(only.family);
+    // A decoration strewn over a text is no picture: the offer still has none.
+    if (candidate.claims.length === 1 && only && !ornament(candidate.image))
+      served.add(only.family);
   }
   for (;;) {
     // The nearest first: what stands further off may be a photograph of the scene.
@@ -492,6 +563,33 @@ function choose(
     if (!next) break;
     next.candidate.claims = [next.claim];
     served.add(next.claim.family);
+  }
+
+  // The second of two products stands nearer to the next offer's text than to its own, and is
+  // taken for a picture of that offer, which has its own nearer by: an offer left without a
+  // picture takes back what is nearer to it than to the offer that holds it.
+  for (const candidate of open) {
+    const held = sole(candidate);
+    if (!held || ornament(candidate.image)) continue;
+    const better = candidate.fits.find(
+      (fit) => !served.has(fit.family) && fit.gap < held.gap && fit.gap <= REACH,
+    );
+    const kept = open.some(
+      (other) =>
+        other.page === candidate.page &&
+        other.key !== candidate.key &&
+        sole(other)?.family === held.family &&
+        (sole(other)?.gap ?? Infinity) <= held.gap &&
+        !ornament(other.image),
+    );
+    if (!better || !kept) continue;
+    for (const mate of open) {
+      if (mate.page !== candidate.page || mate.key !== candidate.key) continue;
+      if (sole(mate)?.family !== held.family) continue;
+      const fit = mate.fits.find((f) => f.family === better.family);
+      if (fit) mate.claims = [fit];
+    }
+    served.add(better.family);
   }
 
   const pictures: Picture[] = [];
@@ -515,6 +613,16 @@ function choose(
           beside: only.family.boxes.every(
             (box) => image.x1 <= box.x || image.x0 >= box.x + box.width,
           ),
+          sealed: only.family.boxes.some(
+            (box) =>
+              within(image, {
+                ...image,
+                x0: box.x,
+                y0: box.y,
+                x1: box.x + box.width,
+                y1: box.y + box.height,
+              }) >= INSIDE,
+          ),
         },
       ]);
     }
@@ -527,6 +635,7 @@ function choose(
       const [best, ...rest] = [...from].sort(
         (a, b) =>
           Number(turned(a.image)) - Number(turned(b.image)) ||
+          Number(a.sealed) - Number(b.sealed) ||
           Number(large(a.image)) - Number(large(b.image)) ||
           rank(a) - rank(b) ||
           area(b.image) - area(a.image),
@@ -580,8 +689,17 @@ function choose(
     };
     // What has no picture of its own gets the photograph it is set on.
     for (const { image, family } of spare.filter((kept) => kept.page === page)) {
-      if (near.has(family) || furniture(keyOf(page, image))) continue;
-      near.set(family, [{ image, gap: 0, beside: false }]);
+      // … or only what stands under its text, where a picture is unusual, and off the
+      // photograph: a product laid on it is the offer's own.
+      const foot = Math.min(...family.boxes.map((box) => box.y));
+      const under = (near.get(family) ?? []).every(
+        (found) =>
+          found.gap >= BELOW_BASE &&
+          (found.image.y0 + found.image.y1) / 2 < foot &&
+          within(found.image, image) < LYING_ON,
+      );
+      if (!under || furniture(keyOf(page, image))) continue;
+      near.set(family, [{ image, gap: 0, beside: false, sealed: false }]);
     }
     for (const [family, found] of near) {
       // A product stands in front of the photograph it lies on: that one is its backdrop.
