@@ -49,7 +49,8 @@ after a sign-in. The Kaufland part is live at
   size, base price, app and PAYBACK price and a picture cut from the page, and can be browsed
   and added to the list like Kaufland's. The file is not uploaded; what was read stays in the
   browser until you remove it. Of EDEKA, the leaflet in the group's own layout is read (EDEKA, E center,
-  nah und gut); merchants with a leaflet of their own design are not.
+  nah und gut), and those of the Scheck-in Center and of the CAP-Märkte; other merchants with a leaflet
+  of their own design are not.
 
 A leaflet check reads each Extra PDF to see which store it really names: the retailer's website
 also shows such a leaflet at neighbouring stores it does not apply to.

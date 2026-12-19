@@ -1818,3 +1818,283 @@ describe("a leaflet in EDEKA's layout", () => {
     expect(result.offers[0]).toMatchObject({ validFrom: "2026-12-28", validTo: "2027-01-02" });
   });
 });
+
+const S_DIGITS = "AmericanTypewriterStd-BdCnd";
+const S_BOLD = "AmericanTypewriterStd-Bold";
+const S_TEXT = "AmericanTypewriterStd-Med";
+
+/**
+ * A price as the Scheck-in Center prints it: every piece twice, the euros a third time without
+ * their point, and the point once more on its own.
+ */
+function scheckPrice(x: number, y: number, price: string): Fragment[] {
+  const [euros = "", cents = ""] = price.split(".");
+  const whole = { ...frag(x, y, 140, S_DIGITS, `${euros}.`), width: euros.length * 72 + 30 };
+  const bare = { ...frag(x, y, 140, S_DIGITS, euros), width: euros.length * 72 };
+  const point = frag(x + bare.width, y, 117, S_DIGITS, ".");
+  const small = { ...frag(x + bare.width + 3, y + 42, 80, S_DIGITS, cents), width: 82 };
+  return [small, { ...small }, bare, whole, point];
+}
+
+/** Lines of bold and regular pieces, set flush right, a narrow space between the pieces. */
+function scheckText(right: number, top: number, lines: [bold: boolean, text: string][][]) {
+  return lines.flatMap((pieces, row) => {
+    const made = pieces.map(([bold, text]) =>
+      frag(0, top - row * 22.5, bold ? 24 : 21, bold ? S_BOLD : S_TEXT, text),
+    );
+    let x = right - made.reduce((sum, piece) => sum + piece.width, 0) - 4.5 * (made.length - 1);
+    for (const piece of made) {
+      piece.x = x;
+      x += piece.width + 4.5;
+    }
+    return made;
+  });
+}
+
+function scheckTile(x: number, y: number, lines: [bold: boolean, text: string][][], price: string) {
+  return [...scheckText(x - 20, y + (lines.length - 1) * 22.5, lines), ...scheckPrice(x, y, price)];
+}
+
+describe("a leaflet of the Scheck-in Center", () => {
+  const head = [
+    frag(
+      600,
+      1880,
+      15,
+      "AmericanTypewriterStd-Cond",
+      "Angebote KW 51/2026 gültig vom 14.12. bis 19.12.2026",
+    ),
+    frag(700, 1860, 15, "AmericanTypewriterStd-Cond", "Online unter www.scheck-in-center.de"),
+  ];
+  const roast: [boolean, string][][] = [
+    [
+      [true, "Winzerbraten"],
+      [false, "aus der"],
+    ],
+    [[false, "Keule, zart und saftig,"]],
+    [[false, "500 g (1 kg = 7,98)"]],
+  ];
+  const read = (items: Fragment[]) => parseLeaflet([page([...head, ...items])], "edeka");
+
+  it("is a leaflet of EDEKA, with the chain's name", () => {
+    const sheets = [page([...head, ...scheckTile(370, 700, roast, "3.99")])];
+    expect(detectRetailer(sheets)).toBe("edeka");
+    const result = parseLeaflet(sheets, "edeka");
+    expect(result.chain).toBe("Scheck-in Center");
+    expect(result.scale).toBe(3);
+  });
+
+  it("is not told by its fonts alone", () => {
+    const items = scheckTile(370, 700, roast, "3.99");
+    expect(detectRetailer([page(items)])).toBeUndefined();
+  });
+
+  it("reads the price that is set several times over once", () => {
+    const { offers, unparsed } = read(scheckTile(370, 700, roast, "3.99"));
+    expect(unparsed).toEqual([]);
+    expect(offers).toHaveLength(1);
+    expect(offers[0]).toMatchObject({
+      retailer: "edeka",
+      name: "Winzerbraten",
+      description: "aus der Keule, zart und saftig",
+      unit: "500 g",
+      basePrice: "(1 kg = 7,98)",
+      price: "3.99",
+      priceCheck: "confirmed",
+      validFrom: "2026-12-14",
+      validTo: "2026-12-19",
+    });
+  });
+
+  it("reads a price of less than a euro", () => {
+    const { offers } = read(scheckTile(370, 700, roast, "0.88"));
+    expect(offers[0]?.price).toBe("0.88");
+  });
+
+  it("takes the price over the regular price for the app price", () => {
+    const { offers, unparsed } = read([
+      ...scheckTile(370, 700, roast, "3.99"),
+      ...scheckPrice(370, 834, "3.49"),
+      frag(378, 972, 21.3, S_BOLD, "0,50 € sparen"),
+    ]);
+    expect(unparsed).toEqual([]);
+    expect(offers).toHaveLength(1);
+    expect(offers[0]).toMatchObject({ name: "Winzerbraten", price: "3.99", appPrice: "3.49" });
+  });
+
+  it("keeps a price under a sticker that says what is saved, where no price stands under it", () => {
+    const { offers } = read([
+      ...scheckTile(370, 700, roast, "3.99"),
+      frag(378, 840, 17.2, S_BOLD, "-40%"),
+      frag(470, 715, 14.3, S_TEXT, "UVP"),
+      frag(468, 700, 14.3, S_TEXT, "6.65"),
+    ]);
+    expect(offers[0]).toMatchObject({ price: "3.99", oldPrice: "6.65" });
+    expect(offers[0]?.appPrice).toBeUndefined();
+  });
+
+  it("takes the regular price of an app price from the footnote", () => {
+    const { offers } = read([
+      ...scheckTile(370, 700, roast, "3.49"),
+      frag(
+        100,
+        40,
+        16,
+        "AmericanTypewriterStd-Cond",
+        "²Preis ohne App: Winzerbraten: 3,99 (1 kg = 7,98)",
+      ),
+    ]);
+    expect(offers[0]).toMatchObject({ price: "3.99", appPrice: "3.49" });
+  });
+
+  it("does not take a sticker in small bold type for a product", () => {
+    const { offers, unparsed } = read([
+      ...scheckTile(370, 700, roast, "3.99"),
+      frag(250, 860, 17.1, S_BOLD, "DURCH"),
+      frag(230, 842, 17.1, S_BOLD, "EIGENIMPORT"),
+      frag(235, 824, 17.1, S_BOLD, "PREISWERT"),
+    ]);
+    expect(unparsed).toEqual([]);
+    expect(offers.map((offer) => offer.name)).toEqual(["Winzerbraten"]);
+  });
+
+  it("reads a text of one line", () => {
+    const line: [boolean, string][][] = [
+      [
+        [true, "Hofjoghurt"],
+        [false, "versch. Sorten, 150 g (1 kg = 2,60)"],
+      ],
+    ];
+    const { offers } = read(scheckTile(800, 700, line, "0.39"));
+    expect(offers[0]).toMatchObject({ name: "Hofjoghurt", unit: "150 g", price: "0.39" });
+  });
+
+  it("notes the price of a carton as the price from so many pieces on", () => {
+    const wine: [boolean, string][][] = [
+      [[true, "Hügelwein"]],
+      [[false, "trocken,"]],
+      [[false, "0,75 L (1 L = 6,65)"]],
+    ];
+    const { offers, unparsed } = read([
+      ...scheckText(1040, 1600, wine),
+      ...scheckPrice(580, 1313, "4.99"),
+      frag(597, 1443, 17.1, S_BOLD, "EINZELPREIS"),
+      ...scheckPrice(783, 1320, "27.00"),
+      frag(822, 1464, 22, S_BOLD, "6ER-KARTON"),
+    ]);
+    expect(unparsed).toEqual([]);
+    expect(offers).toHaveLength(1);
+    expect(offers[0]).toMatchObject({
+      name: "Hügelwein",
+      price: "4.99",
+      tiers: [{ from: 6, unit: "Stück", price: "4.50" }],
+    });
+  });
+
+  it("leaves out what the template left behind", () => {
+    const { offers, unparsed } = read([
+      ...scheckTile(370, 700, roast, "3.99"),
+      ...scheckPrice(890, 700, "0.00"),
+      frag(733, 722, 24, S_BOLD, "Oberzeile"),
+      frag(627, 700, 21, S_TEXT, "UnterzeileGrundpreis"),
+    ]);
+    expect(unparsed).toEqual([]);
+    expect(offers).toHaveLength(1);
+  });
+});
+
+const C_BOLD = "Interstate-Bold";
+const C_TEXT = "Interstate-Light";
+
+/** A tile of a CAP-Markt: the text flush left, the price in one piece right of its last lines. */
+function capTile(x: number, top: number, name: string[], details: string[], price: string) {
+  const items = name.map((text, i) => frag(x, top - i * 16, 14, C_BOLD, text));
+  let y = top - (name.length - 1) * 16 - 16;
+  for (const text of details) {
+    items.push(frag(x, y, 10, C_TEXT, text));
+    y -= 12;
+  }
+  items.push({ ...frag(x + 118, y + 5, 20, C_BOLD, price), width: 44 });
+  return items;
+}
+
+describe("a leaflet of a CAP-Markt", () => {
+  const head = [
+    frag(28, 815, 10, C_BOLD, "Gültig vom 21.12. bis 24.12.2026"),
+    frag(89, 852, 11, C_BOLD, "cap-markt.de/aktionen/frische-koepfe"),
+  ];
+  const read = (items: Fragment[]) => parseLeaflet([page([...head, ...items])], "edeka");
+  const coffee = capTile(
+    247,
+    616,
+    ["Bergland", "Röstkaffee"],
+    ["verschiedene Sorten", "500g Packung", "1kg = 11,98€"],
+    "5,99",
+  );
+
+  it("is a leaflet of EDEKA, with the chain's name", () => {
+    const sheets = [page([...head, ...coffee])];
+    expect(detectRetailer(sheets)).toBe("edeka");
+    const result = parseLeaflet(sheets, "edeka");
+    expect(result.chain).toBe("CAP-Markt");
+    expect(result.scale).toBeUndefined();
+  });
+
+  it("is not told by its fonts alone", () => {
+    expect(detectRetailer([page(coffee)])).toBeUndefined();
+  });
+
+  it("reads the price with a comma and the base price without brackets", () => {
+    const { offers, unparsed } = read(coffee);
+    expect(unparsed).toEqual([]);
+    expect(offers).toHaveLength(1);
+    expect(offers[0]).toMatchObject({
+      retailer: "edeka",
+      name: "Bergland Röstkaffee",
+      description: "verschiedene Sorten",
+      unit: "500g Packung",
+      basePrice: "(1 kg = 11,98)",
+      price: "5.99",
+      priceCheck: "confirmed",
+      validFrom: "2026-12-21",
+      validTo: "2026-12-24",
+    });
+  });
+
+  it("keeps the origin over the name as a detail", () => {
+    const items = [
+      frag(48, 392, 10, C_TEXT, "Spanien"),
+      ...capTile(48, 372, ["Blutorangen"], ["Klasse I", "1,5Kg Netz", "1kg = 2,66€"], "3,99"),
+    ];
+    const { offers } = read(items);
+    expect(offers[0]).toMatchObject({
+      name: "Blutorangen",
+      description: "Spanien Klasse I",
+      unit: "1,5Kg Netz",
+      price: "3.99",
+      priceCheck: "confirmed",
+    });
+  });
+
+  it("keeps a base price for a range of pack sizes without checking the price against it", () => {
+    const { offers } = read(
+      capTile(645, 616, ["Nordeis"], ["750–900ml Packung", "1l = 1,99–2,65€"], "1,79"),
+    );
+    expect(offers[0]).toMatchObject({
+      unit: "750–900ml Packung",
+      basePrice: "(1 l = 1,99–2,65)",
+      price: "1.79",
+    });
+    expect(offers[0]?.priceCheck).toBeUndefined();
+  });
+
+  it("does not take the stores' addresses for products", () => {
+    const { offers } = read([
+      ...coffee,
+      frag(980, 300, 9, C_BOLD, "Musterstadt,"),
+      frag(980, 290, 9, C_TEXT, "Beispielweg 4"),
+      frag(980, 280, 9, C_TEXT, "Tel.: 01234 567890"),
+    ]);
+    expect(offers).toHaveLength(1);
+  });
+});

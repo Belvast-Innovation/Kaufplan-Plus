@@ -312,6 +312,7 @@ export function mountLeafletPanel(root: HTMLElement, options: PanelOptions): Lea
       leaflet.validFrom && leaflet.validTo
         ? `gültig ${formatRange(leaflet.validFrom, leaflet.validTo)}`
         : null,
+      leaflet.chain ?? null,
       leaflet.market ? `Markt ${leaflet.market}` : null,
       `importiert am ${formatDate(leaflet.importedOn)}`,
     ].filter((fact) => fact !== null);

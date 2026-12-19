@@ -83,6 +83,15 @@ describe("toLeaflet", () => {
     expect(leaflet.market).toBeUndefined();
   });
 
+  it("keeps the name of the chain whose layout the leaflet has", () => {
+    const leaflet = toLeaflet(
+      { ...result([offer("Landbrot", week)]), retailer: "edeka", chain: "CAP-Markt" },
+      "handzettel.pdf",
+      "2026-12-07",
+    );
+    expect(leaflet.chain).toBe("CAP-Markt");
+  });
+
   it("has no week when no offer is dated", () => {
     const leaflet = toLeaflet(
       result([offer("Dauerware", { permanent: true })]),
@@ -237,5 +246,16 @@ describe("stored leaflets", () => {
     expect(loose?.unparsed).toEqual([{ page: 1, kind: "price", text: "0.99" }]);
     expect(loose?.market).toBeUndefined();
     expect(loose?.validTo).toBeUndefined();
+  });
+
+  it("keep the name of a chain of the retailer and no other", () => {
+    const edeka = {
+      ...leaflet,
+      retailer: "edeka",
+      offers: leaflet.offers.map((o) => ({ ...o, retailer: "edeka" })),
+    };
+    expect(parseStored({ ...edeka, chain: "Scheck-in Center" })?.chain).toBe("Scheck-in Center");
+    expect(parseStored({ ...edeka, chain: "<b>Markt</b>" })?.chain).toBeUndefined();
+    expect(parseStored({ ...leaflet, chain: "CAP-Markt" })?.chain).toBeUndefined();
   });
 });

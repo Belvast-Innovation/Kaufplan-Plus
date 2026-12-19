@@ -5,7 +5,7 @@
  * where it clearly belongs to one offer. Pure.
  */
 
-import { leafletScale, type Box, type LeafletOffer } from "./parse";
+import type { Box, LeafletOffer } from "./parse";
 
 /** An image object as the page places it, in PDF points from the page's bottom left corner. */
 export interface PlacedImage {
@@ -227,9 +227,10 @@ export function lookalikes(pages: readonly PageImages[]): { page: number; index:
 export function choosePictures(
   sheets: readonly PageImages[],
   listed: readonly LeafletOffer[],
+  /** By how much the pages are larger than printed ones: `LeafletResult.scale`. */
+  scale = 1,
 ): Picture[] {
-  // A leaflet made for a screen is measured like a printed one: see `leafletScale`.
-  const scale = leafletScale(listed[0]?.retailer);
+  // A leaflet made for a screen is measured like a printed one.
   if (scale !== 1) {
     const down = (n: number): number => n / scale;
     const original = new Map<PlacedImage, PlacedImage>();
