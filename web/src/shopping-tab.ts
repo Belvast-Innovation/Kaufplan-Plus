@@ -423,6 +423,7 @@ export function mountShopping(root: HTMLElement, ctx: ShoppingContext): Shopping
   const BONUS_WORDS: Record<Retailer, [legend: string, label: string]> = {
     rewe: ["Bonus", "Nur Angebote mit Bonus-Guthaben"],
     netto: ["PAYBACK", "Nur Angebote mit Extra°Punkten"],
+    edeka: ["PAYBACK", "Nur Angebote mit Extra°Punkten"],
   };
   const bonusSwitch = switchField(...BONUS_WORDS.rewe, (on) => {
     filter.bonus = on;

@@ -1604,3 +1604,217 @@ describe("Netto's stickers of extra PAYBACK points", () => {
     expect(points(items)).toEqual([["Hofsalat", undefined]]);
   });
 });
+
+const E_HEAD = "EDEKAHead-Black";
+const E_BOLD = "EDEKAText-Bold";
+const E_TEXT = "EDEKAText-Regular";
+
+/** A price as EDEKA's leaflet for the screen prints it: a page of 1080 by 1920, all of it large. */
+function edekaPrice(x: number, y: number, price: string, size = 116.2): Fragment[] {
+  const [euros = "", cents = ""] = price.split(".");
+  const first = frag(x, y, size, E_HEAD, `${euros}.`);
+  return [first, frag(x + first.width + 1, y + size * 0.27, size * 0.625, E_HEAD, cents)];
+}
+
+/** Lines of bold and regular pieces, set flush right. */
+function edekaText(right: number, top: number, lines: [bold: boolean, text: string][][]) {
+  return lines.flatMap((pieces, row) => {
+    const made = pieces.map(([bold, text]) =>
+      frag(0, top - row * 30, bold ? 28 : 24, bold ? E_BOLD : E_TEXT, text),
+    );
+    let x = right - made.reduce((sum, piece) => sum + piece.width, 0) - 6 * (made.length - 1);
+    for (const piece of made) {
+      piece.x = x;
+      x += piece.width + 6;
+    }
+    return made;
+  });
+}
+
+/** A tile: the text left of the price, its last line a little under the price's baseline. */
+function edekaTile(x: number, y: number, lines: [bold: boolean, text: string][][], price: string) {
+  return [
+    ...edekaText(x - 36, y - 20 + (lines.length - 1) * 30, lines),
+    ...edekaPrice(x, y, price),
+  ];
+}
+
+describe("a leaflet in EDEKA's layout", () => {
+  const week = frag(120, 1500, 30, E_TEXT, "Gültig KW51 • 14.12.–19.12.2026");
+  const oranges: [boolean, string][][] = [
+    [[true, "Sonnenhof"]],
+    [
+      [true, "Saftorangen"],
+      [false, "aus Spanien,"],
+    ],
+    [[false, "Klasse I, 2 kg (1 kg = 1,67)"]],
+  ];
+  const read = (items: Fragment[]) => parseLeaflet([page([week, ...items])], "edeka");
+
+  it("is told by its fonts", () => {
+    expect(detectRetailer([page(edekaTile(500, 1300, oranges, "3.33"))])).toBe("edeka");
+  });
+
+  it("is not read where another layout's fonts prevail", () => {
+    const other = Array.from({ length: 12 }, (_, i) =>
+      frag(100, 1800 - i * 40, 24, "AmericanTypewriterStd-Med", "Hausgemachte Knödel"),
+    );
+    expect(detectRetailer([page([...edekaPrice(500, 300, "1.99"), ...other])])).toBeUndefined();
+  });
+
+  it("takes the bold pieces of the lines for the name and the rest for the details", () => {
+    const { offers, unparsed } = read(edekaTile(500, 1300, oranges, "3.33"));
+    expect(unparsed).toEqual([]);
+    expect(offers).toHaveLength(1);
+    expect(offers[0]).toMatchObject({
+      retailer: "edeka",
+      name: "Sonnenhof Saftorangen",
+      description: "aus Spanien, Klasse I",
+      unit: "2 kg",
+      basePrice: "(1 kg = 1,67)",
+      price: "3.33",
+      priceCheck: "confirmed",
+      validFrom: "2026-12-14",
+      validTo: "2026-12-19",
+    });
+  });
+
+  it("returns the offer's box in the page's own measure", () => {
+    const [offer] = read(edekaTile(500, 1300, oranges, "3.33")).offers;
+    expect(offer?.box.x).toBeGreaterThan(100);
+    expect(offer?.box.x).toBeLessThan(464);
+    expect(offer?.box.y).toBeCloseTo(1280, 0);
+    expect((offer?.box.x ?? 0) + (offer?.box.width ?? 0)).toBeGreaterThan(600);
+  });
+
+  it("keeps a word that links two pieces of the name, also over the end of a line", () => {
+    const rolls: [boolean, string][][] = [
+      [
+        [true, "Dinkelbrötchen"],
+        [false, "oder"],
+      ],
+      [
+        [true, "Roggenbrötchen"],
+        [false, "auch"],
+        [true, "Bio"],
+      ],
+      [[false, "frisch gebacken, Stück"]],
+    ];
+    const [offer] = read(edekaTile(500, 1300, rolls, "0.49")).offers;
+    expect(offer?.name).toBe("Dinkelbrötchen oder Roggenbrötchen auch Bio");
+    expect(offer?.description).toBe("frisch gebacken, Stück");
+  });
+
+  it("drops the reference mark that hangs before a name set flush left", () => {
+    const cheese = [
+      frag(760, 1550, 28, E_BOLD, "¹Bergkäse"),
+      frag(767, 1520, 24, E_TEXT, "aus Kuhmilch,"),
+      frag(767, 1490, 24, E_TEXT, "mind. 50% Fett, 100 g"),
+      ...edekaPrice(900, 1330, "0.99"),
+    ];
+    expect(read(cheese).offers[0]).toMatchObject({ name: "Bergkäse", unit: "100 g" });
+  });
+
+  it("reads the recommended price beside the price as the former price", () => {
+    const items = [
+      ...edekaTile(500, 1300, oranges, "3.33"),
+      frag(576, 1309, 26.1, E_HEAD, "UVP"),
+      frag(576, 1286, 26.1, E_HEAD, "5.99"),
+    ];
+    expect(read(items).offers[0]?.oldPrice).toBe("5.99");
+  });
+
+  it("reads the price over the regular one, under the app's sticker, as the app price", () => {
+    const items = [
+      ...edekaTile(500, 1300, oranges, "3.33"),
+      frag(492, 1611, 40.8, E_HEAD, "APP-PREIS"),
+      ...edekaPrice(497, 1472, "2.99", 120),
+    ];
+    const { offers, unparsed } = read(items);
+    expect(unparsed).toEqual([]);
+    expect(offers[0]).toMatchObject({ price: "3.33", appPrice: "2.99" });
+  });
+
+  it("finds the regular price of a tile with the app price only in the footnote", () => {
+    const spread: [boolean, string][][] = [
+      [[true, "Morgenglück Nusscreme"]],
+      [[false, "450 g (1 kg = 7,76)"]],
+    ];
+    const items = [
+      ...edekaTile(500, 1300, spread, "3.49"),
+      frag(492, 1445, 40.8, E_HEAD, "APP-PREIS"),
+      frag(190, 20, 16, E_TEXT, "²Preis ohne App: Nusscreme: 3,99 (1 kg = 8,87)"),
+    ];
+    const { offers, unparsed } = read(items);
+    expect(unparsed).toEqual([]);
+    expect(offers[0]).toMatchObject({ price: "3.99", appPrice: "3.49", priceCheck: "confirmed" });
+  });
+
+  it("reports an app price whose regular price no footnote names", () => {
+    const spread: [boolean, string][][] = [[[true, "Morgenglück Nusscreme"]], [[false, "450 g"]]];
+    const items = [
+      ...edekaTile(500, 1300, spread, "3.49"),
+      frag(492, 1445, 40.8, E_HEAD, "APP-PREIS"),
+    ];
+    const { offers, unparsed } = read(items);
+    expect(offers).toEqual([]);
+    expect(unparsed.map((entry) => entry.text)).toEqual(["3.49: Morgenglück Nusscreme | 450 g"]);
+  });
+
+  it("ignores what the template left behind without showing it", () => {
+    const [euros, cents] = edekaPrice(500, 1300, "3.33");
+    if (!euros || !cents) throw new Error("a price has two pieces");
+    const items = [
+      ...edekaTile(500, 1300, oranges, "3.33"),
+      frag(497, 1305, 107.4, E_HEAD, "0.00"),
+      frag(492, 1300, 116.2, E_HEAD, "0."),
+      frag(cents.x + 8, cents.y, cents.size, E_HEAD, "00"),
+      { ...euros },
+      frag(520, 1420, 30.6, E_HEAD, "-xx%*"),
+      frag(510, 1250, 17.4, E_TEXT, "(1 kg/L = xxx)"),
+    ];
+    const { offers, unparsed } = read(items);
+    expect(unparsed).toEqual([]);
+    expect(offers.map((offer) => offer.price)).toEqual(["3.33"]);
+  });
+
+  it("reads a pack's price as the price of each piece from so many on", () => {
+    const rolls: [boolean, string][][] = [
+      [[true, "Kartoffelbrötchen"]],
+      [
+        [true, "hell"],
+        [false, "oder"],
+        [true, "dunkel"],
+      ],
+      [[false, "Preis bei Einzelkauf: 0,59"]],
+    ];
+    const items = [
+      ...edekaTile(400, 122, rolls, "1.50"),
+      frag(417, 276, 25.1, E_HEAD, "3 STÜCK"),
+      frag(499, 130, 15.7, E_HEAD, "EINZELPREIS"),
+      ...edekaPrice(492, 56, "0.50", 64.1),
+    ];
+    const { offers, unparsed } = read(items);
+    expect(unparsed).toEqual([]);
+    expect(offers).toHaveLength(1);
+    expect(offers[0]).toMatchObject({
+      name: "Kartoffelbrötchen hell oder dunkel",
+      price: "0.59",
+      tiers: [{ from: 3, unit: "Stück", price: "0.50" }],
+    });
+  });
+
+  it("does not take what the loyalty scheme sells for an offer", () => {
+    const items = [
+      frag(908, 629, 18.5, E_HEAD, "Mit 20 Treuepunkten"),
+      ...edekaPrice(908, 552, "36.99", 80.6),
+    ];
+    expect(read(items)).toMatchObject({ offers: [], unparsed: [] });
+  });
+
+  it("reads the week in its other wording", () => {
+    const other = frag(120, 1500, 30, E_TEXT, "Gültig vom 28.12. bis 02.01.2027 · KW 53");
+    const result = parseLeaflet([page([other, ...edekaTile(500, 1300, oranges, "3.33")])], "edeka");
+    expect(result.offers[0]).toMatchObject({ validFrom: "2026-12-28", validTo: "2027-01-02" });
+  });
+});

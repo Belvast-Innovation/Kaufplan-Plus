@@ -72,7 +72,7 @@ export const isBonus = (value: unknown): value is string =>
 
 /** Where an offer read from an imported leaflet comes from, and what only leaflets print. */
 export interface LeafletSource {
-  retailer: "rewe" | "netto";
+  retailer: "rewe" | "netto" | "edeka";
   page: number;
   /** The lower price for users of the retailer's app. */
   appPrice?: string;

@@ -17,12 +17,12 @@ and widens it from Kaufland to further German supermarket chains: REWE, EDEKA an
 | --------------------- | ------------------- | ------------------------- | ------------- |
 | Kaufland              | yes                 | yes                       | yes           |
 | REWE                  | planned             | from a leaflet you import | yes           |
-| EDEKA                 | planned             | planned                   | planned       |
+| EDEKA                 | planned             | from a leaflet you import | yes           |
 | Netto Marken-Discount | planned             | from a leaflet you import | yes           |
 
 Everything below describes what exists today: the Kaufland part taken over from Kaufland Extra
-Finder (version 0.6.0, with its later changes up to 0.7.2), and the import of REWE and Netto
-leaflets. Nothing is fetched from REWE or Netto: you download the weekly leaflet as a PDF from
+Finder (version 0.6.0, with its later changes up to 0.7.2), and the import of REWE, Netto and
+EDEKA leaflets. Nothing is fetched from REWE, Netto or EDEKA: you download the weekly leaflet as a PDF from
 the retailer yourself, and the site reads that file in your browser. Names in the code still
 come from there (`kef-scrape`, `KEF_*` variables) and will change as the project is reworked for
 several retailers. A test version of this site is deployed, but it is not public: it opens only
@@ -44,11 +44,12 @@ after a sign-in. The Kaufland part is live at
   shopping list, and open it as an A4 PDF laid out in the browser (clippings with pictures, or
   sixteen rows per page; a band for every day on which offers start, and pages of their own for
   every retailer).
-- **Prospekt importieren** (in the Einkaufszettel tab): choose the weekly leaflet of REWE or Netto
-  Marken-Discount as a PDF. Its offers are read on your device, with price, former price, pack
+- **Prospekt importieren** (in the Einkaufszettel tab): choose the weekly leaflet of REWE, Netto
+  Marken-Discount or EDEKA as a PDF. Its offers are read on your device, with price, former price, pack
   size, base price, app and PAYBACK price and a picture cut from the page, and can be browsed
   and added to the list like Kaufland's. The file is not uploaded; what was read stays in the
-  browser until you remove it.
+  browser until you remove it. Of EDEKA, the leaflet in the group's own layout is read (EDEKA, E center,
+  nah und gut); merchants with a leaflet of their own design are not.
 
 A leaflet check reads each Extra PDF to see which store it really names: the retailer's website
 also shows such a leaflet at neighbouring stores it does not apply to.
@@ -608,7 +609,7 @@ release shows its build time instead ("Build: …").
 ## Data & attribution
 
 - Store, leaflet and offer data, product images: © the respective retailer. Kaufland's are
-  retrieved from public web pages. Leaflets of REWE and Netto Marken-Discount are neither
+  retrieved from public web pages. Leaflets of REWE, Netto Marken-Discount and EDEKA are neither
   provided nor fetched by this project: they are files you chose, read in your browser. Not
   covered by this repository's license.
 - Postcode coordinates: `web/public/plz.json` is derived from the

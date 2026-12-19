@@ -5,7 +5,7 @@
  * where it clearly belongs to one offer. Pure.
  */
 
-import type { Box, LeafletOffer } from "./parse";
+import { leafletScale, type Box, type LeafletOffer } from "./parse";
 
 /** An image object as the page places it, in PDF points from the page's bottom left corner. */
 export interface PlacedImage {
@@ -225,9 +225,57 @@ export function lookalikes(pages: readonly PageImages[]): { page: number; index:
 
 /** The pictures of the offers that have one. */
 export function choosePictures(
-  pages: readonly PageImages[],
-  offers: readonly LeafletOffer[],
+  sheets: readonly PageImages[],
+  listed: readonly LeafletOffer[],
 ): Picture[] {
+  // A leaflet made for a screen is measured like a printed one: see `leafletScale`.
+  const scale = leafletScale(listed[0]?.retailer);
+  if (scale !== 1) {
+    const down = (n: number): number => n / scale;
+    const original = new Map<PlacedImage, PlacedImage>();
+    const pages = sheets.map((sheet) => ({
+      ...sheet,
+      width: down(sheet.width),
+      height: down(sheet.height),
+      images: sheet.images.map((image) => {
+        const small = {
+          ...image,
+          x0: down(image.x0),
+          y0: down(image.y0),
+          x1: down(image.x1),
+          y1: down(image.y1),
+        };
+        original.set(small, image);
+        return small;
+      }),
+    }));
+    const offers = listed.map((offer) => ({
+      ...offer,
+      box: {
+        x: down(offer.box.x),
+        y: down(offer.box.y),
+        width: down(offer.box.width),
+        height: down(offer.box.height),
+      },
+    }));
+    const up = <T extends Area>(area: T): T => ({
+      ...area,
+      images: area.images.map((image) => original.get(image) ?? image),
+      x0: area.x0 * scale,
+      y0: area.y0 * scale,
+      x1: area.x1 * scale,
+      y1: area.y1 * scale,
+    });
+    return chooseAll(pages, offers).map((picture) => {
+      const large = up(picture);
+      if (picture.others) large.others = picture.others.map(up);
+      return large;
+    });
+  }
+  return chooseAll(sheets, listed);
+}
+
+function chooseAll(pages: readonly PageImages[], offers: readonly LeafletOffer[]): Picture[] {
   const first = choose(pages, offers, null);
   // A second look for the offers left without a picture: see `bare` below.
   const pictured = new Set(first.map((picture) => picture.offer));

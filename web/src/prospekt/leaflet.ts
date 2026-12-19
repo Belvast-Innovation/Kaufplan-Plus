@@ -14,7 +14,11 @@ import {
   type Unparsed,
 } from "./parse";
 
-export const RETAILER_NAMES: Record<Retailer, string> = { rewe: "REWE", netto: "Netto" };
+export const RETAILER_NAMES: Record<Retailer, string> = {
+  rewe: "REWE",
+  netto: "Netto",
+  edeka: "EDEKA",
+};
 
 export interface ImportedLeaflet {
   version: 1;

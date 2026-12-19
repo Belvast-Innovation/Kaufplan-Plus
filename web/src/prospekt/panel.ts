@@ -38,8 +38,16 @@ export interface LeafletPanel {
   load(): void;
 }
 
-const SITES: Record<Retailer, string> = { rewe: "rewe.de", netto: "netto-online.de" };
-const STORES: Record<Retailer, string> = { rewe: "deines Marktes", netto: "deiner Filiale" };
+const SITES: Record<Retailer, string> = {
+  rewe: "rewe.de",
+  netto: "netto-online.de",
+  edeka: "edeka.de",
+};
+const STORES: Record<Retailer, string> = {
+  rewe: "deines Marktes",
+  netto: "deiner Filiale",
+  edeka: "deines Marktes",
+};
 
 const FAILURES: Record<ImportFailure, string> = {
   "too-large": "Die Datei ist zu groß für einen Prospekt.",
@@ -47,7 +55,7 @@ const FAILURES: Record<ImportFailure, string> = {
   protected: "Das PDF ist mit einem Passwort geschützt.",
   "too-long": "Das PDF hat zu viele Seiten für einen Wochenprospekt.",
   cancelled: "Der Import wurde abgebrochen.",
-  "unknown-leaflet": "Die Datei wurde nicht als Prospekt von REWE oder Netto erkannt.",
+  "unknown-leaflet": "Die Datei wurde nicht als Prospekt von REWE, Netto oder EDEKA erkannt.",
   "no-offers": "In diesem Prospekt wurden keine Angebote gefunden.",
   expired: "Dieser Prospekt ist nicht mehr gültig.",
 };
