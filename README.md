@@ -451,10 +451,17 @@ KEF_EXTRA_JSON=fixtures/extra.json npm run build && npm run preview
   card price and the days the price applies, or compact rows by category. Pages that are
   followed by another one are filled to the bottom. With "Nach Starttag gruppieren" (on by
   default) the offers of every start day stand under a band of their own, one after the other on
-  the same page; the sheet is the same on whatever day it is made. With "Nach Händler trennen"
-  (on by default, offered when the list has offers of more than one retailer) the offers of
-  every retailer begin a page of their own. The head of a page names where its entries are
-  bought, the footer where the prices are from. `data/offers/` is optional (`fixtures/offers/` in development, `KEF_OFFERS_DIR` for a
+  the same page. With "Nach Händler trennen" (on by default, offered when the list has offers of
+  more than one retailer) the offers of every retailer begin a page of their own. The head of a
+  page names where its entries are bought, the footer where the prices are from. The list
+  estimates its sum (`src/estimate.ts`): every offer at its lowest price (with the Kaufland
+  Card, PAYBACK or the retailer's app where the offer names such a price, and with a leaflet's
+  price from a number of pieces on once the quantity reaches it) times its quantity, deposits
+  included. Offers sold by weight ("je kg", "je 100 g") count once their weight in grams is
+  entered; own entries and offers that have ended are left out, and the sum says how many
+  entries it lacks. It is shown above the list, beside each shopping trip, in the band of each
+  start day of the PDF and under the last entry of the PDF, or of each retailer's pages.
+  `data/offers/` is optional (`fixtures/offers/` in development, `KEF_OFFERS_DIR` for a
   build); without it the list still takes own entries.
 - Leaflet import (`src/prospekt/`; `import.ts` and `read.ts` bring PDF.js and are loaded when a
   file is chosen): `panel.ts` is the card in the _Einkaufszettel_ tab (choose the PDF, at most
