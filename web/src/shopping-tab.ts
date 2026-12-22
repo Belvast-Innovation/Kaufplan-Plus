@@ -41,7 +41,6 @@ import {
 import {
   addOffer,
   addText,
-  clearList,
   exportList,
   groupItems,
   groupSources,
@@ -58,6 +57,7 @@ import {
   readExport,
   refreshOffer,
   removeItem,
+  removeItems,
   removeOffer,
   replaceList,
   saveList,
@@ -249,6 +249,9 @@ function weekOption(week: OfferWeek): { value: IsoDate; label: string; detail: s
   };
 }
 
+const CLEAR_ALL = "all";
+const CLEAR_EXPIRED = "expired";
+
 function entries(count: number): string {
   return count === 1 ? "1 Eintrag" : `${String(count)} Einträge`;
 }
@@ -267,7 +270,8 @@ export function mountShopping(root: HTMLElement, ctx: ShoppingContext): Shopping
   const leaflets = new Map<Retailer, { offers: Offer[]; byKey: Map<string, Offer> }>();
   let choosing = list.store === null;
   let shown = PAGE_SIZE;
-  let confirmClear = false;
+  /** The clear button that is asking for confirmation: `CLEAR_ALL`, `CLEAR_EXPIRED` or a section. */
+  let asking: string | null = null;
   /** A file that was read and waits for the choice between replacing the list and adding to it. */
   let pending: ImportedList | null = null;
   let transferNote = "";
@@ -636,7 +640,7 @@ export function mountShopping(root: HTMLElement, ctx: ShoppingContext): Shopping
   // ---------- State changes ----------
   function change(next: ShoppingList, rerender = true): void {
     if (next === list) return;
-    confirmClear = false;
+    asking = null;
     pending = null;
     transferNote = "";
     list = next;
@@ -931,6 +935,73 @@ export function mountShopping(root: HTMLElement, ctx: ShoppingContext): Shopping
     moreButton.hidden = found.length <= shown;
   }
 
+  /**
+   * A button that removes `items` after a second click on "Ja, löschen": the question takes the
+   * button's place. One question at a time (`asking`).
+   */
+  function clearControl(
+    key: string,
+    label: string,
+    question: string,
+    items: readonly ListItem[],
+  ): HTMLElement[] {
+    const ask = (next: string | null, focus: string): void => {
+      asking = next;
+      renderList();
+      root.querySelector<HTMLElement>(`[data-focus="${CSS.escape(focus)}"]`)?.focus();
+    };
+    if (asking !== key)
+      return [
+        h(
+          "button",
+          {
+            type: "button",
+            class: "btn btn--sm btn--text",
+            "data-focus": `clear:${key}`,
+            ...(items.length === 0 && { disabled: true }),
+            on: {
+              click: () => {
+                ask(key, `clear-no:${key}`);
+              },
+            },
+          },
+          icon("delete"),
+          label,
+        ),
+      ];
+    return [
+      h("span", { class: "zactions__ask" }, question),
+      h(
+        "button",
+        {
+          type: "button",
+          class: "btn btn--sm btn--tonal",
+          on: {
+            click: () => {
+              asking = null;
+              change(removeItems(list, new Set(items.map((item) => item.id))));
+            },
+          },
+        },
+        "Ja, löschen",
+      ),
+      h(
+        "button",
+        {
+          type: "button",
+          class: "btn btn--sm btn--text",
+          "data-focus": `clear-no:${key}`,
+          on: {
+            click: () => {
+              ask(null, `clear:${key}`);
+            },
+          },
+        },
+        "Abbrechen",
+      ),
+    ];
+  }
+
   // ---------- Export and import ----------
   function exportFile(): void {
     if (!list.items.length) return;
@@ -952,7 +1023,7 @@ export function mountShopping(root: HTMLElement, ctx: ShoppingContext): Shopping
     const [file] = importInput.files ?? [];
     importInput.value = ""; // the same file can be chosen again
     if (!file) return;
-    confirmClear = false;
+    asking = null;
     if (file.size > MAX_IMPORT_BYTES) {
       showTransfer("Die Datei ist zu groß für einen Einkaufszettel.");
       return;
@@ -1072,6 +1143,30 @@ export function mountShopping(root: HTMLElement, ctx: ShoppingContext): Shopping
     transferText.hidden = transferNote === "";
   }
 
+  /** The heading of a section of the list, with the button that empties the section. */
+  function tripHead(
+    title: string,
+    key: string,
+    question: string,
+    items: readonly ListItem[],
+  ): HTMLElement {
+    return h(
+      "div",
+      { class: "ztrip__head" },
+      h("h3", { class: "ztrip__title" }, title),
+      h(
+        "div",
+        { class: "ztrip__clear" },
+        ...clearControl(
+          key,
+          title.startsWith("Einkauf") ? "Einkauf leeren" : "Leeren",
+          question,
+          items,
+        ),
+      ),
+    );
+  }
+
   function renderList(): void {
     const day = today();
     const kaufland = offersFor === list.store?.id ? byKey : null;
@@ -1085,67 +1180,33 @@ export function mountShopping(root: HTMLElement, ctx: ShoppingContext): Shopping
       LAYOUTS.map((value) => ({ value, label: LAYOUT_LABELS[value] })),
       list.layout,
     );
+    const statuses = list.items.map((item) => itemStatus(item, currentOf(item), day));
+    const expired = list.items.filter((_, i) => statuses[i]?.kind === "expired");
+    const clearExpired = (): HTMLElement[] =>
+      clearControl(
+        CLEAR_EXPIRED,
+        `Abgelaufene entfernen (${String(expired.length)})`,
+        expired.length === 1
+          ? "1 abgelaufenes Angebot löschen?"
+          : `${String(expired.length)} abgelaufene Angebote löschen?`,
+        expired,
+      );
+    const clearAll = (): HTMLElement[] =>
+      clearControl(CLEAR_ALL, "Zettel leeren", "Alle Einträge löschen?", list.items);
     // A question stands alone in the row.
     replaceChildren(
       clearSlot,
       ...(pending
         ? []
-        : confirmClear
-          ? [
-              h("span", { class: "zactions__ask" }, "Alle Einträge löschen?"),
-              h(
-                "button",
-                {
-                  type: "button",
-                  class: "btn btn--sm btn--tonal",
-                  on: {
-                    click: () => {
-                      confirmClear = false;
-                      change(clearList(list));
-                    },
-                  },
-                },
-                "Ja, leeren",
-              ),
-              h(
-                "button",
-                {
-                  type: "button",
-                  class: "btn btn--sm btn--text",
-                  on: {
-                    click: () => {
-                      confirmClear = false;
-                      renderList();
-                    },
-                  },
-                },
-                "Abbrechen",
-              ),
-            ]
-          : [
-              h(
-                "button",
-                {
-                  type: "button",
-                  class: "btn btn--sm btn--text",
-                  ...(count === 0 && { disabled: true }),
-                  on: {
-                    click: () => {
-                      confirmClear = true;
-                      renderList();
-                    },
-                  },
-                },
-                icon("delete"),
-                "Zettel leeren",
-              ),
-            ]),
+        : [
+            ...(asking === CLEAR_ALL || !expired.length ? [] : clearExpired()),
+            ...(asking === CLEAR_EXPIRED && expired.length ? [] : clearAll()),
+          ]),
     );
     renderTransfer();
     storageNote.textContent = stored
       ? "Der Zettel wird nur in diesem Browser gespeichert, nicht auf einem Server."
       : "Dieser Browser erlaubt kein Speichern: Der Zettel geht beim Schließen der Seite verloren.";
-    const statuses = list.items.map((item) => itemStatus(item, currentOf(item), day));
     const stale = statuses.filter((s) => s.kind !== "ok").length;
     listStatus.text.textContent =
       count === 0
@@ -1214,7 +1275,12 @@ export function mountShopping(root: HTMLElement, ctx: ShoppingContext): Shopping
                 h(
                   "section",
                   { class: "ztrip" },
-                  h("h3", { class: "ztrip__title" }, `Einkauf ${String(i + 1)}`),
+                  tripHead(
+                    `Einkauf ${String(i + 1)}`,
+                    `trip:${trip.from}:${trip.to}`,
+                    `${entries(trip.items.length)} von Einkauf ${String(i + 1)} löschen?`,
+                    trip.items,
+                  ),
                   tripNote(trip),
                   ...departments(trip.items),
                 ),
@@ -1224,7 +1290,14 @@ export function mountShopping(root: HTMLElement, ctx: ShoppingContext): Shopping
                     h(
                       "section",
                       { class: "ztrip" },
-                      h("h3", { class: "ztrip__title" }, "Weitere Einträge"),
+                      tripHead(
+                        "Weitere Einträge",
+                        "other",
+                        other.length === 1
+                          ? "1 weiteren Eintrag löschen?"
+                          : `${String(other.length)} weitere Einträge löschen?`,
+                        other,
+                      ),
                       ...departments(other),
                     ),
                   ]
