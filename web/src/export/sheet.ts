@@ -36,6 +36,7 @@ import {
   unitFacts,
   whenText,
 } from "../ui/shopping";
+import { estimate, estimateBasis, estimateGaps, estimateSum, measureOf } from "../estimate";
 import { comparisonPrice, lateStart, packText, salesText } from "../ui/tile";
 import { wrapText } from "./layout";
 import { CAP, Page, PAGE_H, PAGE_W, pdfBlob, pdfFile, textWidth, type PdfImage } from "./pdfdoc";
@@ -137,7 +138,7 @@ export function sheetSections(
 /* ---------- What is printed of an item ---------- */
 
 interface Facts {
-  /** "2×" */
+  /** "2×"; with the weight of an offer sold by weight: "2× 500 g" */
   quantity: string;
   brand: string;
   name: string;
@@ -166,8 +167,13 @@ interface Facts {
 /** `late` is left out when the band above already says from when the offers apply. */
 function facts(item: ListItem, { today, showLate, named }: Context): Facts {
   const { offer } = item;
+  const measure = offer ? measureOf(offer) : null;
+  const weight =
+    measure && item.weight !== undefined ? `${String(item.weight)} ${measure.unit}` : "";
   const base = {
-    quantity: item.quantity > 1 ? `${String(item.quantity)}×` : "",
+    quantity: [item.quantity > 1 ? `${String(item.quantity)}×` : "", weight]
+      .filter(Boolean)
+      .join(" "),
     note: item.note,
   };
   if (!offer) {
@@ -387,16 +393,17 @@ const CONTINUED = " (Fortsetzung)";
 
 interface Band {
   title: string;
-  /** "3 Einträge": all of the section, also where it is continued. */
+  /** "3 Einträge · ca. 12,30 €": all of the section, also where it is continued. */
   count: string;
 }
 
-function bandOf(section: SheetSection, continued = false): Band | null {
+function bandOf(section: SheetSection, today: IsoDate, continued = false): Band | null {
   if (section.heading === null) return null;
   const n = section.items.length;
+  const sum = estimateSum(estimate(section.items, today));
   return {
     title: `${section.heading}${continued ? CONTINUED : ""}`,
-    count: `${String(n)} ${n === 1 ? "Eintrag" : "Einträge"}`,
+    count: `${String(n)} ${n === 1 ? "Eintrag" : "Einträge"}${sum === null ? "" : ` · ${sum}`}`,
   };
 }
 
@@ -756,9 +763,15 @@ interface RowPart {
  * with its rows spread evenly over both columns, and goes on under its band on the next page
  * when the lines run out. All rows of a page are equally tall, and lines, bands and headings
  * together exactly as tall as the page; a row with more text than that leaves room for loses
- * lines. A page that is not full is not stretched and keeps its room below.
+ * lines. A page that is not full is not stretched and keeps its room below. `reserved` is the
+ * room the last page leaves at its end.
  */
-function rowPages(parts: readonly RowPart[], room: number): RowPage[] {
+function rowPages(
+  parts: readonly RowPart[],
+  room: number,
+  today: IsoDate,
+  reserved = 0,
+): RowPage[] {
   const even = parts.length > 1;
   const pieces: { band: Band | null; rows: Row[]; lines: number }[][] = [];
   let left = 0;
@@ -770,12 +783,14 @@ function rowPages(parts: readonly RowPart[], room: number): RowPage[] {
       }
       const taken = rows.slice(from, from + left * ROW_COLUMNS);
       const lines = even ? Math.ceil(taken.length / ROW_COLUMNS) : Math.min(taken.length, left);
-      pieces.at(-1)?.push({ band: bandOf(section, from > 0), rows: taken, lines });
+      pieces.at(-1)?.push({ band: bandOf(section, today, from > 0), rows: taken, lines });
       left -= lines;
       from += taken.length;
     }
   }
-  return pieces.map((page) => {
+  return pieces.map((page, index) => {
+    // The last page leaves room for what follows the rows: the estimated sum.
+    const space = room - (index === pieces.length - 1 ? reserved : 0);
     const grids = page.map((piece) =>
       Array.from({ length: piece.lines }, (_, n) =>
         Array.from({ length: ROW_COLUMNS }, (__, c) => piece.rows[c * piece.lines + n]),
@@ -788,7 +803,7 @@ function rowPages(parts: readonly RowPart[], room: number): RowPage[] {
       0,
     );
     const heads = grids.flat().reduce((sum, line) => sum + head(line), 0);
-    const height = (room - bands - heads) / ROW_LINES;
+    const height = (space - bands - heads) / ROW_LINES;
     const segments = page.map((piece, i) => ({
       band: piece.band,
       lines: (grids[i] ?? []).map((line) => ({
@@ -967,6 +982,69 @@ function drawHead(
   return contentTop(banded);
 }
 
+/* ----- The estimated sum ----- */
+
+const SUM_BEFORE = 10;
+const SUM_LINE = 16;
+const SUM_NOTE = 10;
+
+interface Total {
+  /** "Geschätzte Summe", with the retailer where every retailer has a sum: "… REWE" */
+  title: string;
+  /** "ca. 41,80 €" */
+  amount: string;
+  /** What the sum rests on and what it lacks, in one small line. */
+  note: string;
+  height: number;
+}
+
+/**
+ * The sum under the last of `items`, or null when none of them has a price to add up. `parted`:
+ * the items are those of one retailer among several, and the sum is named after it.
+ */
+function totalOf(items: readonly ListItem[], today: IsoDate, parted: boolean): Total | null {
+  const sum = estimate(items, today);
+  const amount = estimateSum(sum);
+  if (amount === null) return null;
+  const gaps = estimateGaps(sum);
+  const parts = [
+    "Niedrigster Preis je Angebot",
+    ...estimateBasis(sum),
+    ...(gaps.length ? [`nicht eingerechnet: ${gaps.join(", ")}`] : []),
+  ];
+  const [note = ""] = fit(`${parts.join(" · ")}.`, WIDTH, 7, false, 1);
+  const [source, ...more] = sheetSources(items);
+  const title = `Geschätzte Summe${parted && source && !more.length ? ` ${SOURCE_NAMES[source]}` : ""}`;
+  return { title, amount, note, height: SUM_BEFORE + SUM_LINE + SUM_NOTE };
+}
+
+/** A rule, then "Geschätzte Summe" with the amount at the right edge, then the note. */
+function drawTotal(page: Page, total: Total, top: number): number {
+  const rule = top + SUM_BEFORE;
+  page.line(MARGIN, rule, MARGIN + WIDTH, rule, 1, INK);
+  const baseline = rule + 12.5;
+  page.text(total.title, MARGIN, baseline, 10, true, INK);
+  right(page, total.amount, MARGIN + WIDTH, baseline, 12, true, INK);
+  page.text(total.note, MARGIN, baseline + SUM_NOTE, 7, false, MUTED);
+  return top + total.height;
+}
+
+/** The sum as the last block of a list of cards; the row above it comes along to a new page. */
+function totalBlock(total: Total): Block {
+  return {
+    height: total.height,
+    stretch: 0,
+    draw(page, _x, top) {
+      drawTotal(page, total, top);
+    },
+  };
+}
+
+function endWith(blocks: readonly Block[], last: Block): Block[] {
+  const before = blocks.at(-1);
+  return before ? [...blocks.slice(0, -1), { ...before, keepWithNext: true }, last] : [last];
+}
+
 interface Laid {
   pages: Page[];
   /** For every page: where its content ends (points from the top). */
@@ -985,24 +1063,32 @@ function lay(options: SheetOptions, pictures: Pictures): Laid {
     };
     const banded = sections.some((section) => section.heading !== null);
     const room = BOTTOM - contentTop(banded);
+    // Every part is paid for at its own till: each ends with its own sum.
+    const own = sections.flatMap((section) => section.items);
+    const total = totalOf(own, options.today, parts.length > 1);
     const cards = (): Block[] =>
       sections.flatMap((section) => {
         const blocks = cardBlocks(section.items, context);
-        const band = bandOf(section);
-        const again = bandOf(section, true);
+        const band = bandOf(section, options.today);
+        const again = bandOf(section, options.today, true);
         if (!band || !again) return blocks;
         const lead = bandBlock(again);
         return [bandBlock(band), ...blocks.map((block) => ({ ...block, lead }))];
       });
     const draws: SheetPage["draw"][] =
       options.layout === "kacheln"
-        ? flow(cards(), room).map(
+        ? flow(total ? endWith(cards(), totalBlock(total)) : cards(), room).map(
             (column) => (page, top, space) => drawColumn(page, column, top, space),
           )
         : rowPages(
             sections.map((section) => ({ section, rows: rows(section.items, context) })),
             room,
-          ).map((sheet) => (page, top) => drawRows(page, sheet, top));
+            options.today,
+            total?.height ?? 0,
+          ).map((sheet, i, all) => (page, top) => {
+            const end = drawRows(page, sheet, top);
+            return total && i === all.length - 1 ? drawTotal(page, total, end) : end;
+          });
     // A part without anything still gets its page (an empty list is not printed at all).
     for (const draw of draws.length ? draws : [(_: Page, top: number) => top]) {
       sheets.push({ part, banded, draw });
